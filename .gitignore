@@ -24,3 +24,6 @@ records.json
 
 # Private working notes
 CLAUDE.md
+
+# Local notebook builders
+tools/build_*_notebook.py
