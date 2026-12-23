@@ -1,0 +1,42 @@
+# Two ways to run the judge (see INSTALL.md):
+#   A) Ollama inside Docker:   docker compose --profile ollama up -d --build
+#   B) Ollama on your host:    OLLAMA_URL=http://host.docker.internal:11434 docker compose up -d --build
+name: menwei
+
+services:
+  menwei:
+    build: .
+    image: menwei:0.4.0
+    # 127.0.0.1 only: the API has no authentication, so it is NOT exposed to your network.
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      MENWEI_CONFIG: ${MENWEI_CONFIG:-/app/configs/laptop-cpu.toml}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
+      MENWEI_UI_TOKEN: ${MENWEI_UI_TOKEN:-}
+      MENWEI_JUDGE_MODEL: ${MENWEI_JUDGE_MODEL:-qwen3:4b}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}      # only used by configs/hosted-judge.toml
+    volumes:
+      - ./configs:/app/configs:ro              # edit a config, then: docker compose restart menwei
+      - ./examples:/app/examples:ro            # your own plugins
+      - hf-cache:/models/hf                    # downloaded classifier weights survive rebuilds
+      - data:/data                             # SQLite log, if you enable [store]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"    # lets Linux reach a host-side Ollama too
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]                       # only started with --profile ollama
+    volumes:
+      - ollama:/root/.ollama                   # downloaded judge models survive restarts
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  hf-cache:
+  data:
+  ollama:

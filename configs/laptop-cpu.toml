@@ -1,0 +1,36 @@
+# Default laptop setup: local Hugging Face classifier + local Ollama judge. Nothing leaves your machine.
+# ${VAR:-default} reads an environment variable, so the same file works on the host and in Docker.
+
+[detector]
+thresholds_file = "${MENWEI_THRESHOLDS:-/data/thresholds.json}"   # lets the UI apply / pin thresholds
+low = 0.05              # score below this and no rule hit -> benign, judge skipped
+high = 0.5              # score at or above this -> attack, judge skipped
+judge_mode = "band"     # "band" = judge only the middle band; "all" = judge everything (slow, for testing)
+span_budget = 40        # max extra classifier calls when you ask for an explanation (explain = true)
+
+[classifier]
+type = "hf"
+model_id = "Horizon-Labs/prompt-injection-guard-base"
+positive_labels = ["INJECTION"]
+device = "auto"         # "cpu", "cuda" or "mps" to force one (no GPU inside Docker on a laptop)
+threads = 0             # 0 = torch default; set to your physical core count if CPU use looks low
+
+[judge]
+type = "ollama"
+model = "${MENWEI_JUDGE_MODEL:-qwen3:4b}"
+url = "${OLLAMA_URL:-http://localhost:11434}"
+prompt = "content"      # "content", "conversation", or a path to your own prompt file
+timeout = 180           # seconds; CPU inference is slow, raise it before blaming the model
+num_ctx = 4096          # context window in tokens; longer inputs are rejected (-> "uncertain"), not truncated
+
+[server]
+host = "${MENWEI_HOST:-127.0.0.1}"
+port = 8080
+# Web UI at /ui. The Scan tab always works; Label and Thresholds need a token. This names the ENVIRONMENT VARIABLE that holds it.
+ui_token_env = "MENWEI_UI_TOKEN"
+
+# Scans are logged to SQLite so the UI's Label tab has a queue. Raw text is kept only for the rows
+# sampled for labeling ("sampled"); use false to never keep text. Delete this section to log nothing.
+[store]
+path = "${MENWEI_DB:-/data/menwei.db}"
+store_content = "sampled"

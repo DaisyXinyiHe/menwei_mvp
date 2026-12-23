@@ -1,0 +1,148 @@
+"""JSON API behind the web UI (`/ui`): labeling queue and thresholds. Scanning reuses /scan and /scan_conversation.
+
+Safety rules (the UI can change state, so they matter more than for /scan):
+  * Anything that returns scanned text (the labeling queue) or changes state needs the UI token.
+    The token's NAME comes from `[server] ui_token_env`; the value is read from that environment variable.
+    No token configured = those routes answer 403 and the Scan tab still works.
+  * The Host header must be a loopback name (or listed in `[server] allowed_hosts`), which blocks DNS rebinding.
+  * Messages returned to the browser are fixed strings or our own validation errors, never tracebacks.
+The labeler id is fixed to "human:ui" so the LLM-vs-human comparison in labeling.py keeps working.
+"""
+from __future__ import annotations
+
+import hmac
+import os
+from typing import Any, Dict, Optional, Tuple
+from urllib.parse import parse_qs
+
+from .calibrate import calibrate, records_from_store
+from .detect import Detector
+
+LABELER = "human:ui"
+UI_LABELS = ("attack", "benign", "uncertain")
+LOOPBACK = {"localhost", "127.0.0.1", "::1", "[::1]"}
+
+
+def host_allowed(host_header: Optional[str], extra: Tuple[str, ...] = ()) -> bool:
+    """True if the Host header names this machine (port ignored). Missing Host is refused."""
+    if not host_header:
+        return False
+    host = host_header.strip().lower()
+    if host.startswith("["):                 # [::1]:8080
+        host = host[: host.find("]") + 1]
+    elif host.count(":") == 1:               # name:8080
+        host = host.split(":")[0]
+    return host in LOOPBACK or host in {h.lower() for h in extra}
+
+
+def resolve_token(env_name: Optional[str]) -> Optional[str]:
+    """Token value from the environment variable named in the config (None = UI changes are disabled)."""
+    value = os.environ.get(env_name, "") if env_name else ""
+    return value or None
+
+
+def token_ok(expected: Optional[str], given: Optional[str]) -> bool:
+    return bool(expected) and bool(given) and hmac.compare_digest(expected.encode(), given.encode())
+
+
+def _number(body: dict, key: str, lo: float, hi: float, default: Optional[float] = None) -> float:
+    value = body.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not lo <= value <= hi:
+        raise ValueError(f"'{key}' must be a number between {lo} and {hi}")
+    return float(value)
+
+
+def _thresholds_view(detector: Detector) -> dict:
+    mgr = getattr(detector, "thresholds", None)
+    view: Dict[str, Any] = {"low": detector.low, "high": detector.high, "managed": mgr is not None}
+    if mgr is not None:
+        view["current"] = mgr.current()
+        view["suggestions"] = [{k: s.get(k) for k in ("id", "status", "low", "high", "target_recall", "created", "uncertain_as", "n", "metrics", "notes")}
+                               for s in reversed(mgr.suggestions())]
+    return view
+
+
+def handle_api(detector: Detector, method: str, path: str, query: str, body: Any, authorized: bool,
+               token_configured: bool) -> Tuple[int, dict]:
+    """Return (status, payload). `authorized` = a valid token came with the request."""
+    store = getattr(detector, "store", None)
+    mgr = getattr(detector, "thresholds", None)
+
+    if method == "GET" and path == "/api/status":
+        return 200, {"token_configured": token_configured, "labeling": store is not None, "thresholds_managed": mgr is not None,
+                     "thresholds": {"low": detector.low, "high": detector.high}}
+
+    if method == "GET" and path == "/api/thresholds":
+        return 200, _thresholds_view(detector)
+
+    # ---- everything below needs the token
+    if not token_configured:
+        return 403, {"error": "this action is disabled: set the environment variable named by [server] ui_token_env and restart"}
+    if not authorized:
+        return 401, {"error": "missing or wrong token"}
+
+    if method == "GET" and path == "/api/label/next":
+        if store is None:
+            return 409, {"error": "labeling needs a [store] section in the config"}
+        queue = store.to_label(LABELER)
+        if not queue:
+            return 200, {"remaining": 0, "item": None}
+        first = queue[0]  # deliberately NO score, route or verdict: the human labels blind
+        return 200, {"remaining": len(queue), "item": {"id": first["id"], "user_task": first["user_task"], "content": first["content"]}}
+
+    if method == "POST" and path == "/api/label":
+        if store is None:
+            return 409, {"error": "labeling needs a [store] section in the config"}
+        scan_id, label = body.get("scan_id"), body.get("label")
+        if isinstance(scan_id, bool) or not isinstance(scan_id, int) or label not in UI_LABELS:
+            return 400, {"error": f"'scan_id' must be an integer and 'label' one of {list(UI_LABELS)}"}
+        if scan_id not in {r["id"] for r in store.to_label(LABELER)}:
+            return 409, {"error": "that scan is not in your queue (already labeled, or not sampled)"}
+        store.add_label(scan_id, LABELER, label)
+        return 200, {"ok": True, "remaining": len(store.to_label(LABELER))}
+
+    if method == "POST" and path == "/api/calibrate":
+        if store is None:
+            return 409, {"error": "calibration from labels needs a [store] section in the config"}
+        try:
+            suggestion = calibrate(records_from_store(store, LABELER),
+                                   target_recall=_number(body, "target_recall", 0.5, 0.999, 0.95),
+                                   max_fpr=_number(body, "max_fpr", 0.0, 1.0, 0.1),
+                                   holdout=_number(body, "holdout", 0.0, 0.5, 0.0),
+                                   uncertain_as=body.get("uncertain_as", "benign"),
+                                   current=(detector.low, detector.high))
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+        saved = False
+        if mgr is not None and suggestion["low"] is not None:
+            mgr.add_suggestion(suggestion)
+            saved = True
+        return 200, {"suggestion": suggestion, "saved": saved,
+                     "note": None if saved or suggestion["low"] is None else "set [detector] thresholds_file to keep and apply suggestions"}
+
+    if method == "POST" and path == "/api/thresholds":
+        if mgr is None:
+            return 409, {"error": "set [detector] thresholds_file in the config to manage thresholds"}
+        action = body.get("action")
+        try:
+            if action == "apply":
+                mgr.apply(str(body.get("id", "")), allow_tentative=body.get("allow_tentative") is True)
+            elif action == "pin":
+                low, high = _number(body, "low", 0, 1), _number(body, "high", 0, 1)
+                mgr.pin(low, high, "set in the UI")
+            elif action == "unpin":
+                mgr.unpin()
+            elif action == "rollback":
+                mgr.rollback()
+            else:
+                return 400, {"error": "action must be apply, pin, unpin or rollback"}
+        except ValueError as exc:
+            return 400, {"error": str(exc)}
+        mgr.attach(detector)  # the running detector uses the new numbers from the next scan
+        return 200, _thresholds_view(detector)
+
+    return 404, {"error": "not found"}
+
+
+def parse_query(query: str) -> Dict[str, str]:
+    return {k: v[0] for k, v in parse_qs(query).items()}

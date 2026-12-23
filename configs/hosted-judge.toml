@@ -1,0 +1,22 @@
+# Local classifier + a HOSTED judge through any OpenAI-compatible API. Much faster than a CPU judge,
+# but the text the judge reads LEAVES YOUR MACHINE. Do not use for confidential content.
+#   export OPENAI_API_KEY=...        (the key is read from the environment, never from this file)
+[detector]
+low = 0.05
+high = 0.5
+
+[classifier]
+type = "hf"
+model_id = "Horizon-Labs/prompt-injection-guard-base"
+
+[judge]
+type = "openai"
+base_url = "${MENWEI_JUDGE_BASE_URL:-https://api.openai.com/v1}"
+model = "${MENWEI_JUDGE_MODEL:-gpt-4o-mini}"      # any chat model your provider offers
+api_key_env = "OPENAI_API_KEY"
+prompt = "content"
+# token_param = "max_completion_tokens"               # for models that reject "max_tokens"
+
+[server]
+host = "${MENWEI_HOST:-127.0.0.1}"
+port = 8080

@@ -1,0 +1,9 @@
+**/__pycache__
+*.pyc
+*.ipynb
+*.zip
+*.db
+tests
+tools
+.git
+.venv

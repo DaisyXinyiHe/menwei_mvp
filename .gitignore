@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+
+# Secrets and local settings
+.env
+
+# Local data: scan logs and calibration files can hold scanned text or labels
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+thresholds.json
+records.json
+
+# macOS and notebooks
+.DS_Store
+.ipynb_checkpoints/
+
+# Private working notes
+CLAUDE.md

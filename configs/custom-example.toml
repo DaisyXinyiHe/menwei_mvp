@@ -1,0 +1,12 @@
+# Bring your own models: see examples/custom_plugins.py. Paths are relative to where you run the command.
+[classifier]
+type = "python"
+target = "examples/custom_plugins.py:keyword_score"
+
+[judge]
+type = "python"
+target = "examples/custom_plugins.py:keyword_judge"
+
+[server]
+host = "${MENWEI_HOST:-127.0.0.1}"
+port = 8080

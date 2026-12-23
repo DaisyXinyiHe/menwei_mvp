@@ -1,0 +1,15 @@
+[project]
+name = "menwei"
+version = "0.4.0"
+description = "Prompt-injection detection with a pluggable action gate and a learning-data store"
+requires-python = ">=3.9"
+dependencies = []                      # core is standard library only
+
+[project.optional-dependencies]
+models = ["torch", "transformers>=4.48"]     # needed for the "hf" classifier
+
+[project.scripts]
+menwei = "menwei.__main__:main"
+
+[tool.setuptools]
+packages = ["menwei"]

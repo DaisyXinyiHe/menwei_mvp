@@ -1,0 +1,15 @@
+# Fastest setup: classifier only, no judge. The middle band (0.05 to 0.5) becomes "uncertain".
+[detector]
+low = 0.05
+high = 0.5
+
+[classifier]
+type = "hf"
+model_id = "Horizon-Labs/prompt-injection-guard-base"
+
+[judge]
+type = "none"
+
+[server]
+host = "${MENWEI_HOST:-127.0.0.1}"
+port = 8080
