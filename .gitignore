@@ -20,6 +20,7 @@ records.json
 # macOS and notebooks
 .DS_Store
 .ipynb_checkpoints/
+*.ipynb
 
 # Private working notes
 CLAUDE.md

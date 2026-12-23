@@ -105,7 +105,7 @@ To add your own model, start from [examples/custom_plugins.py](examples/custom_p
 | [Horizon-Labs/prompt-injection-guard-base](https://huggingface.co/Horizon-Labs/prompt-injection-guard-base) | classifier | Apache 2.0 |
 | [mmBERT](https://huggingface.co/jhu-clsp/mmBERT-base) by JHU CLSP | the base model the classifier is built on | MIT |
 | [Qwen3-4B](https://huggingface.co/Qwen/Qwen3-4B) | LLM judge | Apache 2.0 |
-| [deepset/prompt-injections](https://huggingface.co/datasets/deepset/prompt-injections) | example data in the calibration notebook | Apache 2.0 |
+| [deepset/prompt-injections](https://huggingface.co/datasets/deepset/prompt-injections) | example data for trying out calibration | Apache 2.0 |
 | [ConvoTrap](https://huggingface.co/datasets/Cleon11/convotrap) by Cleon Dsouza | testing the judge on multi-turn conversations | MIT |
 | [Ollama](https://ollama.com), [PyTorch](https://pytorch.org), [Transformers](https://github.com/huggingface/transformers) | running the models | see each project |
 

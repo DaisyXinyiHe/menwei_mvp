@@ -1,7 +1,6 @@
 """Detection pipeline: normalize -> rules -> classifier -> judge, routed by classifier score.
 
-Every step is a small module-level function so it can be tested alone (the step-by-step
-notebook is generated from this file). `Detector` just wires them together.
+Every step is a small module-level function so it can be tested alone. `Detector` just wires them together.
 
 Bring your own models. Two plain-function interfaces:
 
