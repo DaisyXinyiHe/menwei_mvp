@@ -98,6 +98,8 @@ def ollama_chat(model: str, system: str, payload: dict, *, url: Optional[str] = 
                 timeout: float = 180, num_ctx: int = 8192, num_predict: int = 400) -> dict:
     """Send one chat request and return the model's reply parsed as a JSON dict."""
     url = url or OLLAMA_URL
+    # ensure_ascii=False: the model must see the real letters, not codes like \u5ffd (harder to read, 2-3x the tokens).
+    user_message = json.dumps(payload, ensure_ascii=False)
     body = {
         "model": model, "stream": False, "format": JUDGE_SCHEMA,
         "options": {
@@ -107,7 +109,7 @@ def ollama_chat(model: str, system: str, payload: dict, *, url: Optional[str] = 
             "repeat_penalty": 1.1,
         },
         "messages": [{"role": "system", "content": system},
-                     {"role": "user", "content": json.dumps(payload)}],
+                     {"role": "user", "content": user_message}],
     }
     if model.startswith("qwen3"):
         body["think"] = False  # Qwen3 reasons first by default; other models reject this field
