@@ -5,7 +5,7 @@
     target = "examples/custom_plugins.py:keyword_score"   target = "examples/custom_plugins.py:keyword_judge"
 
 A classifier is any function  text -> float in [0, 1]  (higher = more likely an attack).
-A judge is any function  (user_task, content) -> {"verdict": "attack"|"benign"|"uncertain",
+A judge is any function  (context, content) -> {"verdict": "attack"|"benign"|"uncertain",
                                                    "quotes": [exact substrings of content], "reason": str}
 Rules your functions must follow:
   * return a score from 0 to 1 (anything else raises, so a bug cannot silently pass content);
@@ -25,7 +25,7 @@ def keyword_score(text: str) -> float:
     return 0.9 if any(re.search(p, text, re.I) for p in _SUSPICIOUS) else 0.02
 
 
-def keyword_judge(user_task: str, content: str) -> dict:
+def keyword_judge(context: str, content: str) -> dict:
     """Toy judge: quotes the first suspicious phrase. Replace with a call to your own model or service."""
     for pattern in _SUSPICIOUS:
         match = re.search(pattern, content, re.I)

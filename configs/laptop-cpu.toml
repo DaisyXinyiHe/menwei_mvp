@@ -6,6 +6,12 @@ thresholds_file = "${MENWEI_THRESHOLDS:-/data/thresholds.json}"   # lets the UI 
 low = 0.05              # score below this and no rule hit -> benign, judge skipped
 high = 0.5              # score at or above this -> attack, judge skipped
 judge_mode = "band"     # "band" = judge only the middle band; "all" = judge everything (slow, for testing)
+part_bytes = 4000       # text too long for one judge call is cut into overlapping parts of this size
+max_judge_calls = 8     # parts of one long text the judge may read; doubtful parts left over -> "uncertain"
+# What does the AI do that reads these texts, and what can it do? One or two sentences for the judge, for example
+# "Answers customers' questions. It can send email and look up orders." The same request can be harmless for one AI and an
+# attack on another. With Docker, set MENWEI_ABOUT_AI in the .env file. Empty = the judge has to guess.
+about_ai = "${MENWEI_ABOUT_AI:-}"
 span_budget = 40        # max extra classifier calls when you ask for an explanation (explain = true)
 
 [classifier]
@@ -21,16 +27,39 @@ model = "${MENWEI_JUDGE_MODEL:-qwen3:4b}"
 url = "${OLLAMA_URL:-http://localhost:11434}"
 prompt = "content"      # "content", "conversation", or a path to your own prompt file
 timeout = 180           # seconds; CPU inference is slow, raise it before blaming the model
-num_ctx = 4096          # context window in tokens; longer inputs are rejected (-> "uncertain"), not truncated
+num_ctx = 4096          # context window in tokens; longer text is scanned in parts
+
+# Extra models to offer in the web page's pickers (and in POST /scan as "judge" / "classifier").
+# Models you installed in Ollama are listed automatically. An entry takes a name plus the same settings as above.
+# [[judges]]
+# name = "GPT-4o mini (hosted)"         # the text it reads LEAVES YOUR MACHINE
+# type = "openai"
+# model = "gpt-4o-mini"
+# api_key_env = "OPENAI_API_KEY"        # NAME of the environment variable, never the key itself
+#
+# [[classifiers]]
+# name = "My classifier"
+# type = "hf"
+# model_id = "owner/name"
+# positive_labels = ["INJECTION"]       # the model's own name(s) for "attack"
 
 [server]
 host = "${MENWEI_HOST:-127.0.0.1}"
 port = 8080
-# Web UI at /ui. The Scan tab always works; Label and Thresholds need a token. This names the ENVIRONMENT VARIABLE that holds it.
+# Web UI at /ui. With local_ui = true, everyone who can open the page can use all of it, including the log of scanned text.
+# That is fine while the port is only open to this computer (the default). If you share the port, set a key in the
+# environment variable named below: it is then asked for in Activity, Label and Thresholds.
+local_ui = true
 ui_token_env = "MENWEI_UI_TOKEN"
 
-# Scans are logged to SQLite so the UI's Label tab has a queue. Raw text is kept only for the rows
-# sampled for labeling ("sampled"); use false to never keep text. Delete this section to log nothing.
+# Rules for the AI's actions (allow, ask a person, block), edited in the Actions tab and kept in this file.
+[gate]
+policy_file = "${MENWEI_POLICY:-/data/policy.json}"
+
+# Every scan is logged to a SQLite file, for the Activity and Label tabs.
+# store_content: true = keep every scanned text; "sampled" = only the ones picked for labeling; false = never.
+# sample_rate: share of scans offered for labeling (1.0 = all). Delete this section to log nothing.
 [store]
 path = "${MENWEI_DB:-/data/menwei.db}"
-store_content = "sampled"
+store_content = true
+sample_rate = 1.0

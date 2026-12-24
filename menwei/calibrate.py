@@ -76,7 +76,9 @@ def collect_records(detector: Detector, rows: Sequence[dict], judge_floor: float
     """
     if detector.classifier is None:
         raise ValueError("calibration needs a classifier: it routes by the classifier's score")
-    probe = Detector(detector.classifier, detector.judge, low=judge_floor, high=1.0, rules=detector.rules)
+    probe = Detector(detector.classifier, detector.judge, low=judge_floor, high=1.0, rules=detector.rules,
+                     part_bytes=detector.part_bytes, max_judge_calls=detector.max_judge_calls, link_sentences=False,
+                     about_ai=detector.about_ai)
     iterator = progress(rows) if progress else rows
     records = []
     for row in iterator:
@@ -88,17 +90,24 @@ def collect_records(detector: Detector, rows: Sequence[dict], judge_floor: float
 
 def records_from_store(store, labeler: str = "human") -> List[Record]:
     """Labeled scans from the SQLite log -> records. Sampled scans are re-weighted by 1/sample_prob so the
-    deliberately over-sampled bands do not bias the estimate. Rows labeled 'uncertain' are skipped."""
+    deliberately over-sampled bands do not bias the estimate. Rows labeled 'uncertain' are skipped.
+
+    Texts that were held for review always get a label, others only when someone opens the Label tab. Left alone, the held
+    (borderline) ones would count too much, so each group is weighted up to its real share: sampled / labeled."""
+    groups = {r["held"]: r for r in store.query(
+        "SELECT s.review_id IS NOT NULL AS held, COUNT(*) AS n, COUNT(l.label) AS labeled FROM scans s"
+        " LEFT JOIN labels l ON l.scan_id = s.id AND l.labeler = ? WHERE s.sample_prob > 0 AND s.sampled = 1 GROUP BY held", (labeler,))}
     rows = store.query(
-        "SELECT s.score, s.judge_verdict, s.rules, s.sample_prob, l.label FROM labels l JOIN scans s ON s.id = l.scan_id"
+        "SELECT s.score, s.judge_verdict, s.rules, s.sample_prob, s.sampled, s.review_id IS NOT NULL AS held, l.label FROM labels l JOIN scans s ON s.id = l.scan_id"
         " WHERE l.labeler = ? AND (s.score IS NOT NULL OR s.rules != '[]') AND l.label IN ('attack','benign')", (labeler,))
     out = []
     for r in rows:
-        if not r["sample_prob"] or r["sample_prob"] <= 0:
+        if not r["sampled"] or not r["sample_prob"] or r["sample_prob"] <= 0:
             continue
+        share = groups[r["held"]]["n"] / groups[r["held"]]["labeled"] if len(groups) == 2 else 1.0
         rules = json.loads(r["rules"]) if r["rules"] else []
         out.append({"label": int(r["label"] == "attack"), "score": r["score"], "rule_hit": bool(rules),
-                    "judge": r["judge_verdict"] or None, "weight": 1.0 / r["sample_prob"]})
+                    "judge": r["judge_verdict"] or None, "weight": share / r["sample_prob"]})
     return clean_records(out)
 
 

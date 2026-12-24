@@ -1,9 +1,12 @@
 """JSON API behind the web UI (`/ui`): labeling queue and thresholds. Scanning reuses /scan and /scan_conversation.
 
 Safety rules (the UI can change state, so they matter more than for /scan):
-  * Anything that returns scanned text (the labeling queue) or changes state needs the UI token.
+  * Anything that returns scanned text (the labeling queue, the activity log) or changes state needs the UI token.
     The token's NAME comes from `[server] ui_token_env`; the value is read from that environment variable.
-    No token configured = those routes answer 403 and the Scan tab still works.
+    `[server] local_ui = true` with no token set: the server makes a random one at every start and puts it in the page
+    itself. Nothing to copy, and other websites still cannot use these routes: the browser does not let them read the page.
+    But every program and person that can open the page on this computer can, so only use it when the port is not shared.
+    Neither = those routes answer 403 and the Scan tab still works.
   * The Host header must be a loopback name (or listed in `[server] allowed_hosts`), which blocks DNS rebinding.
   * Messages returned to the browser are fixed strings or our own validation errors, never tracebacks.
 The labeler id is fixed to "human:ui" so the LLM-vs-human comparison in labeling.py keeps working.
@@ -17,6 +20,7 @@ from urllib.parse import parse_qs
 
 from .calibrate import calibrate, records_from_store
 from .detect import Detector
+from .policy import Policy
 
 LABELER = "human:ui"
 UI_LABELS = ("attack", "benign", "uncertain")
@@ -70,6 +74,7 @@ def handle_api(detector: Detector, method: str, path: str, query: str, body: Any
 
     if method == "GET" and path == "/api/status":
         return 200, {"token_configured": token_configured, "labeling": store is not None, "thresholds_managed": mgr is not None,
+                     "pending_reviews": store.pending_count() if store else 0,
                      "thresholds": {"low": detector.low, "high": detector.high}}
 
     if method == "GET" and path == "/api/thresholds":
@@ -87,8 +92,71 @@ def handle_api(detector: Detector, method: str, path: str, query: str, body: Any
         queue = store.to_label(LABELER)
         if not queue:
             return 200, {"remaining": 0, "item": None}
-        first = queue[0]  # deliberately NO score, route or verdict: the human labels blind
+        first = queue[-1]  # newest first. Deliberately NO score, route or verdict: the human labels blind
         return 200, {"remaining": len(queue), "item": {"id": first["id"], "user_task": first["user_task"], "content": first["content"]}}
+
+    if method == "GET" and path == "/api/review":
+        if store is None:
+            return 409, {"error": "review needs a [store] section in the config"}
+        return 200, {"pending": store.pending_count(), "scans": store.activity(1, pending=True), "actions": store.actions(1, pending=True)}
+
+    if method == "POST" and path == "/api/review":
+        if store is None:
+            return 409, {"error": "review needs a [store] section in the config"}
+        scan_id, label = body.get("scan_id"), body.get("label")
+        if isinstance(scan_id, bool) or not isinstance(scan_id, int) or label not in ("attack", "benign"):
+            return 400, {"error": "'scan_id' must be an integer and 'label' either 'attack' or 'benign'"}
+        try:
+            store.decide(scan_id, LABELER, label)
+        except LookupError as exc:
+            return 409, {"error": str(exc)}
+        return 200, {"ok": True, "pending": store.pending_count()}
+
+    if method == "POST" and path == "/api/review/action":
+        if store is None:
+            return 409, {"error": "review needs a [store] section in the config"}
+        decision_id, allow = body.get("decision_id"), body.get("allow")
+        if isinstance(decision_id, bool) or not isinstance(decision_id, int) or not isinstance(allow, bool):
+            return 400, {"error": "'decision_id' must be an integer and 'allow' true or false"}
+        try:
+            store.decide_action(decision_id, allow)
+        except LookupError as exc:
+            return 409, {"error": str(exc)}
+        return 200, {"ok": True, "pending": store.pending_count()}
+
+    if path in ("/api/gate", "/api/gate/try"):
+        policy = getattr(detector, "policy", None) or Policy()
+        if method == "GET" and path == "/api/gate":
+            return 200, {**policy.view(), "log": store.actions(50) if store else []}
+        if method == "POST" and path == "/api/gate":
+            try:
+                policy.save(body)
+            except (ValueError, TypeError) as exc:
+                return 400, {"error": str(exc)}
+            return 200, policy.view()
+        if method == "POST":                     # a question from the page: not logged, nobody is asked
+            tool = body.get("tool")
+            if not isinstance(tool, str) or not tool.strip():
+                return 400, {"error": "'tool' must be the name of an action"}
+            d = policy.check(tool.strip()[:200])
+            return 200, {"action": d.action, "reason": d.reason}
+
+    if method == "GET" and path == "/api/activity":
+        if store is None:
+            return 409, {"error": "the activity log needs a [store] section in the config"}
+        q = parse_query(query)
+        try:
+            limit, before = min(max(int(q.get("limit", 50)), 1), 200), int(q["before"]) if "before" in q else None
+        except ValueError:
+            return 400, {"error": "'limit' and 'before' must be integers"}
+        return 200, {"scans": store.activity(limit, before, q.get("verdict"))}
+
+    if method == "GET" and path == "/api/activity/scan":
+        try:
+            item = store.details(int(parse_query(query).get("id", ""))) if store else None
+        except ValueError:
+            return 400, {"error": "'id' must be an integer"}
+        return (200, item) if item else (404, {"error": "no such scan"})
 
     if method == "POST" and path == "/api/label":
         if store is None:
