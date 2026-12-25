@@ -1,10 +1,12 @@
 """Load a TOML/JSON config and build a ready-to-use Detector from it.
 
-    [detector]   low, high, judge_mode, span_budget     thresholds and routing
+    [detector]   low, high, judge_mode, about_ai, ...    thresholds, routing, what the judge knows
     [classifier] type = "hf" | "http" | "python" | "none"  + that backend's settings
     [judge]      type = "ollama" | "openai" | "python" | "none" + that backend's settings
     [server]     host, port, max_body_bytes             used by `menwei serve`
-    [store]      path, store_content, seed              optional SQLite log for online learning
+    [store]      path, store_content, sample_rate, seed optional SQLite log for online learning
+    [gate]       policy_file                            rules for the AI's actions, edited in the Actions tab (policy.py)
+    [[judges]], [[classifiers]]   "name" + a backend's settings   extra models the UI and API can pick (choices.py)
 
 String values may use ${VAR} or ${VAR:-default}, so one file works on a laptop and in Docker.
 Unknown sections and keys are errors: a typo must not silently fall back to a default.
@@ -18,13 +20,16 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Union
 
+from .choices import ModelChoices
 from .detect import Detector
-from .plugins import ConfigError, create_classifier, create_judge
+from .policy import Policy
+from .plugins import CLASSIFIERS, JUDGES, ConfigError, create_classifier, create_judge
 
-SECTIONS = {"detector", "classifier", "judge", "server", "store"}
-DETECTOR_KEYS = {"low", "high", "judge_mode", "span_budget", "thresholds_file"}
-SERVER_KEYS = {"host", "port", "max_body_bytes", "ui_token_env", "allowed_hosts"}
-STORE_KEYS = {"path", "store_content", "seed"}
+SECTIONS = {"detector", "classifier", "judge", "server", "store", "gate", "judges", "classifiers"}
+DETECTOR_KEYS = {"low", "high", "judge_mode", "span_budget", "part_bytes", "max_judge_calls", "link_sentences", "about_ai", "thresholds_file"}
+SERVER_KEYS = {"host", "port", "max_body_bytes", "ui_token_env", "local_ui", "allowed_hosts"}
+STORE_KEYS = {"path", "store_content", "sample_rate", "seed"}
+GATE_KEYS = {"policy_file"}
 
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
@@ -80,10 +85,14 @@ def load_config(source: Union[str, Dict[str, Any]]) -> Dict[str, Any]:
     unknown = set(cfg) - SECTIONS
     if unknown:
         raise ConfigError(f"unknown config section(s) {sorted(unknown)}; allowed: {sorted(SECTIONS)}")
-    for section, allowed in (("detector", DETECTOR_KEYS), ("server", SERVER_KEYS), ("store", STORE_KEYS)):
+    for section, allowed in (("detector", DETECTOR_KEYS), ("server", SERVER_KEYS), ("store", STORE_KEYS), ("gate", GATE_KEYS)):
         extra = set(cfg.get(section, {})) - allowed
         if extra:
             raise ConfigError(f"[{section}] unknown key(s) {sorted(extra)}; allowed: {sorted(allowed)}")
+    for section, registry in (("judges", JUDGES), ("classifiers", CLASSIFIERS)):
+        entries = cfg.get(section, [])
+        if not isinstance(entries, list) or not all(isinstance(e, dict) and e.get("name") and e.get("type") in registry for e in entries):
+            raise ConfigError(f"each [[{section}]] entry needs a 'name' and a 'type' from {sorted(registry)}")
     return cfg
 
 
@@ -92,7 +101,7 @@ class Timed:
 
     def __init__(self, fn: Callable, log: List[float]):
         self._fn, self._log = fn, log
-        for attr in ("model", "model_id", "device"):
+        for attr in ("model", "model_id", "device", "max_input_bytes"):
             if hasattr(fn, attr):
                 setattr(self, attr, getattr(fn, attr))
 
@@ -126,7 +135,8 @@ def build_detector(source: Union[str, Dict[str, Any]]) -> Detector:
         scfg = cfg["store"]
         if "path" not in scfg:
             raise ConfigError("[store] needs a 'path' (use [store] only when you want scans logged)")
-        store = Store(scfg["path"], store_content=scfg.get("store_content", "sampled"), seed=scfg.get("seed"))
+        store = Store(scfg["path"], store_content=scfg.get("store_content", "sampled"),
+                      sample_rates=scfg.get("sample_rate"), seed=scfg.get("seed"))
 
     versions = {"classifier": _describe(cfg.get("classifier", {})), "judge": _describe(cfg.get("judge", {}))}
     try:
@@ -143,6 +153,11 @@ def build_detector(source: Union[str, Dict[str, Any]]) -> Detector:
     detector.timings = timings          # type: ignore[attr-defined]
     detector.config = cfg               # type: ignore[attr-defined]
     detector.lock = threading.Lock()    # type: ignore[attr-defined]
+    try:
+        detector.policy = Policy(cfg.get("gate", {}).get("policy_file"))  # type: ignore[attr-defined]
+    except (ValueError, OSError) as exc:
+        raise ConfigError(f"[gate] policy_file: {exc}") from exc
+    detector.choices = ModelChoices(detector, cfg)  # type: ignore[attr-defined]
     return detector
 
 

@@ -10,6 +10,7 @@ import random
 from collections import defaultdict
 from typing import Callable, List, Optional, Tuple
 
+from .detect import judge_context
 from .store import LABELS, Store
 from .text import normalize
 
@@ -26,7 +27,7 @@ def llm_label(store: Store, judge: Callable, labeler: str, limit: Optional[int] 
     done = failed = 0
     for row in store.to_label(labeler)[:limit]:
         try:
-            answer = judge(row["user_task"] or "", normalize(row["content"])[0])
+            answer = judge(judge_context(row["user_task"] or ""), normalize(row["content"])[0])
             store.add_label(row["id"], labeler, answer["verdict"], str(answer.get("reason", "")))
             done += 1
         except Exception as exc:

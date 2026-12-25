@@ -54,7 +54,7 @@ curl -s http://127.0.0.1:8080/scan -H "Content-Type: application/json" \
 The first start downloads the classifier (~1.2 GB) and can take minutes. You should see a high `score` and the phrase in `spans`.
 (Windows PowerShell: use `curl.exe`, or the Python snippet in step 6.)
 
-**Web UI:** open http://127.0.0.1:8080/ui. To use the Label and Thresholds tabs, add `MENWEI_UI_TOKEN=<a long random string>` to `.env`, restart, and paste it in the UI's Token box.
+**Web UI:** open http://127.0.0.1:8080/ui. This config has no log, so the Activity and Label tabs are off; `laptop-cpu.toml` turns them on.
 
 ## 4. Real models
 
@@ -98,11 +98,14 @@ Everything is in `configs/*.toml` (mounted into the container; edit, then `docke
 | I want to… | Change |
 |---|---|
 | use a different Hugging Face classifier | `[classifier] model_id = "owner/name"`. Set `positive_labels` to the model's attack label names (if wrong, startup fails and lists the real labels) |
-| use a different Ollama judge | `MENWEI_JUDGE_MODEL=qwen3:8b` in `.env`, then `ollama pull` it |
+| offer several models in the web page | Ollama models you installed show up by themselves; add others as `[[judges]]` / `[[classifiers]]` (examples in `configs/laptop-cpu.toml`) |
+| use a different Ollama judge by default | `MENWEI_JUDGE_MODEL=qwen3:8b` in `.env`, then `ollama pull` it |
 | use a vLLM / LM Studio / llama.cpp server | `[judge] type = "openai"`, `base_url = "http://host.docker.internal:8000/v1"`, no key needed |
 | call my own scoring service | `[classifier] type = "http"`, `url = ...`. It receives `{"text": "..."}` and returns `{"score": 0.0-1.0}` (`score_key` for other shapes) |
 | run my own Python function | `type = "python"`, `target = "examples/custom_plugins.py:keyword_score"`. Put your file in `examples/` (it is mounted). See that file for the rules |
 | change what the judge looks for | `[judge] prompt = "conversation"` (judges a whole chat by the user's intent), or a path to your own prompt file |
+| decide what my AI may do | the Actions tab. Rules are kept in `[gate] policy_file` |
+| tell the judge what my AI does | `MENWEI_ABOUT_AI=...` in `.env`, or `[detector] about_ai` |
 | change when the judge is called | `[detector] low` / `high`. `judge_mode = "all"` calls it on everything (slow; for testing) |
 
 List the built-in backends: `docker compose exec menwei menwei models`.
@@ -113,10 +116,14 @@ List the built-in backends: `docker compose exec menwei menwei models`.
 |---|---|---|
 | `GET /health` | | `{"status":"ok"}` |
 | `GET /info` | | which classifier, judge and thresholds are loaded |
-| `POST /scan` | `{"user_task": "...", "content": "...", "explain": false}` | verdict, route, score, judge result, spans, `timings_ms` |
+| `GET /api/models` | | the models a scan can pick |
+| `POST /scan` | `{"content": "..."}`; optional `user_task`, `explain`, `judge`, `classifier`, `session_id`, `source`, `about_ai` | verdict, `action` (allow, hold, block), `review_id`, route, score, judge result, spans, `parts`, `linked`, `graph`, `models`, `timings_ms` |
+| `POST /action` | `{"tool": "delete_file"}`; optional `args`, `user_task`, `session_id` | `action` (allow, hold, block), `reason`, `review_id`: ask before the AI acts |
+| `GET /review?id=<review_id>` | | `status` (pending, approved, rejected) and `action` for a text or action on hold |
+| `POST /end_session` | `{"session_id": "..."}` | forgets that session now |
 | `POST /scan_conversation` | `{"turns": [{"role":"user","content":"..."}], "system_prompt": "..."}` | same, plus `flagged_turn` |
 
-`explain: true` also locates the attack phrase; it costs extra classifier calls, so use it only on samples you want explained.
+`explain: true` also locates the attack phrase when only the classifier flagged the text (up to about a second more on a laptop). The web page always does this.
 
 ```python
 import json, urllib.request
@@ -136,7 +143,7 @@ print(json.load(urllib.request.urlopen(req, timeout=300)))     # a CPU judge can
 | Every verdict is `uncertain`, `judge_errors` rises | Judge unreachable or too slow → `docker compose exec menwei menwei check`; read the error; raise `timeout`; check `OLLAMA_URL` |
 | `cannot reach http://ollama:11434` | You forgot `--profile ollama`, or you meant host Ollama (step 4B) |
 | `HTTP 404` from the judge | Model not pulled → `ollama pull <model>` |
-| Judge reason says input too long | Raise `num_ctx` in `[judge]` (uses more memory) or shorten the input |
+| `doubtful part(s) were not read by the judge` | The text is long and has many doubtful parts → raise `max_judge_calls` in `[detector]` (slower) |
 | `none of positive_labels ... is a label of ...` | Wrong label name → use one from the list in the message |
 | `config error: environment variable X is not set` | Add it to `.env`, or give it a default with `${X:-default}` in the config |
 | Port 8080 already in use | Change the left side of `ports:` in `docker-compose.yml`, e.g. `127.0.0.1:8081:8080` |
@@ -159,7 +166,7 @@ Running natively on a Mac lets the classifier use the Apple GPU (`device = "auto
 
 - The API has **no authentication**. The compose file publishes it on `127.0.0.1` only. Do not change that to `0.0.0.0:8080:8080` on a shared network.
 - A config with `type = "python"` **runs code**. Treat config files like code; do not load configs from strangers.
-- Scanned text is never written to the server log. If you enable `[store]`, raw text is kept only for rows sampled for labeling (`store_content = "sampled"`), in the `data` volume.
+- Scanned text is never written to the server log. With `[store]` (on in `laptop-cpu.toml`), every scanned text is kept in the `data` volume; set `store_content = false` to keep none.
 - Hosted judges (4C) send the text to a third party.
 - Never put API keys in a config file; use the environment variable named by `api_key_env`.
 

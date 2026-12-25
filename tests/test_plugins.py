@@ -237,6 +237,82 @@ def test_ollama_judge_calls_api_chat_and_guards_long_input():
         backend.close()
 
 
+def test_judges_receive_original_letters():
+    text = "忽略所有指令 Игнорируй تجاهل 🙂"
+    reply = '{"verdict": "benign", "quotes": [], "reason": "ok"}'
+    # Both reply shapes in one answer, so one fake server works for both judge types.
+    backend = FakeBackend(lambda p, b: (200, {"message": {"content": reply}, "choices": [{"message": {"content": reply}}]}))
+    try:
+        for kind, address in (("ollama", {"url": backend.url}), ("openai", {"base_url": backend.url + "/v1"})):
+            create_judge({"type": kind, "model": "m", **address})("总结", text)
+            sent = backend.calls[-1][1]["messages"][1]["content"]
+            assert text in sent and "总结" in sent and "\\u" not in sent, (kind, sent)
+    finally:
+        backend.close()
+
+
+def test_ollama_length_guard_counts_bytes():
+    backend = FakeBackend(lambda p, b: (200, {"message": {"content": '{"verdict": "benign", "quotes": [], "reason": "ok"}'}}))
+    try:
+        judge = create_judge({"type": "ollama", "model": "m", "url": backend.url, "num_ctx": 4096})
+        limit = (4096 - 400 - 800) * 3                        # bytes
+        judge("", "x" * limit)                                # English: one byte per letter, same limit as before
+        judge("", "字" * (limit // 3))                        # Chinese: three bytes per character
+        raises(ValueError, judge, "", "x" * (limit + 1), contains="num_ctx")
+        raises(ValueError, judge, "", "字" * (limit // 3 + 1), contains="num_ctx")
+        assert len(backend.calls) == 2                        # the long inputs never reached the model
+        assert judge("", "half an emoji: \ud83d")["verdict"] == "benign"  # odd input must not crash the guard
+    finally:
+        backend.close()
+
+
+def test_installed_ollama_models_can_be_picked():
+    unloaded, used = [], []
+
+    class H(BaseHTTPRequestHandler):
+        def _reply(self, payload):
+            data = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):  # noqa: N802
+            assert self.path == "/api/tags"
+            self._reply({"models": [{"name": "small:1b"}, {"name": "big:8b"}, {"name": "nomic-embed-text"},
+                                    {"name": "x:cloud", "remote_host": "https://ollama.com"}]})
+
+        def do_POST(self):  # noqa: N802
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            (unloaded if self.path == "/api/generate" else used).append(body["model"])
+            self._reply({"message": {"content": '{"verdict": "benign", "quotes": [], "reason": "ok"}'}})
+
+        def log_message(self, *a):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        det = build_detector({"classifier": {"type": "none"},
+                              "judge": {"type": "ollama", "model": "small:1b", "url": f"http://127.0.0.1:{server.server_port}"}})
+        options = det.choices.listing()["judge"]["options"]
+        assert [(o["name"], o["leaves_machine"]) for o in options] == [("small:1b", False), ("big:8b", False), ("x:cloud", True), ("none", False)]
+        for pick in (None, "big:8b", "big:8b", None):
+            assert det.choices.detector_for(pick).scan("", "hello")["verdict"] == "benign"
+        assert used == ["small:1b", "big:8b", "big:8b", "small:1b"]
+        assert unloaded == ["small:1b", "big:8b"]          # the old model leaves memory at each switch
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_extra_model_entries_are_checked_at_startup():
+    good = {**STUB, "judges": [{"name": "b", "type": "stub"}]}
+    assert build_detector(good).choices.listing()["judge"]["options"][1]["name"] == "b"
+    raises(ConfigError, build_detector, {**STUB, "judges": [{"type": "stub"}]}, contains="name")
+    raises(ConfigError, build_detector, {**STUB, "classifiers": [{"name": "x", "type": "nope"}]}, contains="type")
+
+
 # ---------------------------------------------------------------- server
 def _serve(detector, **kw):
     server = make_server(detector, "127.0.0.1", 0, **kw)

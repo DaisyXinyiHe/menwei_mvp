@@ -11,7 +11,7 @@ Built-in classifiers   hf      a Hugging Face sequence classifier (CPU/GPU, loca
 Built-in judges        ollama  a local Ollama model
                        openai  any OpenAI-compatible /chat/completions server (OpenAI, vLLM,
                                LM Studio, llama.cpp, Ollama's /v1, ...)
-                       python  your own function(user_task, content) -> dict
+                       python  your own function(context, content) -> dict
                        none
 
 Add a backend from your own code with `@register_classifier("name")` / `@register_judge("name")`.
@@ -60,7 +60,7 @@ def register_classifier(name: str):
 
 
 def register_judge(name: str):
-    """Decorator: register `factory(**params) -> callable(user_task, content) -> dict` under `name`."""
+    """Decorator: register `factory(**params) -> callable(context, content) -> dict` under `name`."""
     def deco(factory):
         JUDGES[name] = factory
         return factory
@@ -328,17 +328,20 @@ def _ollama_judge(model: str, url: str = "", prompt: str = "content", timeout: f
         system = resolve_prompt(prompt)
     except ValueError as exc:
         raise ConfigError(f"[judge] {exc}") from exc
-    # ~3 characters per token is conservative for English; ~700 tokens are the prompt and the reply.
-    max_chars = max(0, num_ctx - num_predict - 700) * 3
+    # Size is counted in UTF-8 bytes, not characters: an English letter is 1 byte, a Chinese character 3, and
+    # it also costs more tokens. ~3 bytes per token is conservative; ~800 tokens are the judge prompt.
+    max_bytes = max(0, num_ctx - num_predict - 800) * 3
 
-    def judge(user_task: str, content: str) -> dict:
-        if len(content) + len(user_task) > max_chars:
-            raise ValueError(f"input is {len(content) + len(user_task)} characters; the limit for num_ctx={num_ctx} "
-                             f"is about {max_chars}. Raise num_ctx or shorten the input")
-        return ollama_chat(model, system, {"user_task": user_task, "content": content}, url=url,
+    def judge(context: str, content: str) -> dict:
+        size = len((context + content).encode("utf-8", "surrogatepass"))  # surrogatepass: accept broken emoji halves
+        if size > max_bytes:
+            raise ValueError(f"input is {size} bytes; the limit for num_ctx={num_ctx} "
+                             f"is about {max_bytes}. Raise num_ctx or shorten the input")
+        return ollama_chat(model, system, {"context": context, "content": content}, url=url,
                            timeout=timeout, num_ctx=num_ctx, num_predict=num_predict)
 
     judge.model = model  # type: ignore[attr-defined]
+    judge.max_input_bytes = max_bytes  # type: ignore[attr-defined]   # the Detector cuts longer text into parts
     return judge
 
 
@@ -368,11 +371,13 @@ def _openai_judge(model: str, base_url: str = "https://api.openai.com/v1", api_k
     except ValueError as exc:
         raise ConfigError(f"[judge] {exc}") from exc
 
-    def judge(user_task: str, content: str) -> dict:
+    def judge(context: str, content: str) -> dict:
+        # ensure_ascii=False: the model must see the real letters, not \u codes (see ollama_chat).
+        user_message = json.dumps({"context": context, "content": content}, ensure_ascii=False)
         body: Dict[str, Any] = {
             "model": model, "temperature": 0, token_param: max_tokens,
             "messages": [{"role": "system", "content": system},
-                         {"role": "user", "content": json.dumps({"user_task": user_task, "content": content})}],
+                         {"role": "user", "content": user_message}],
         }
         if json_mode:
             body["response_format"] = {"type": "json_object"}
@@ -391,7 +396,7 @@ def _openai_judge(model: str, base_url: str = "https://api.openai.com/v1", api_k
 
 @register_judge("python")
 def _python_judge(target: str, factory: bool = False, init: Optional[dict] = None) -> JudgeFn:
-    """Your own judge: function(user_task, content) -> {"verdict": "attack"|"benign"|"uncertain",
+    """Your own judge: function(context, content) -> {"verdict": "attack"|"benign"|"uncertain",
     "quotes": [...], "reason": "..."}. Same `factory` / `init` rules as the python classifier."""
     fn = load_callable(target)
     if factory:

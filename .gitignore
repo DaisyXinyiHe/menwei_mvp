@@ -15,6 +15,7 @@ dist/
 *.db-wal
 *.db-shm
 thresholds.json
+policy.json
 records.json
 
 # macOS and notebooks

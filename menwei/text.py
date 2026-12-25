@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import re
 import unicodedata
 from typing import List, Sequence, Tuple
 
@@ -23,6 +24,64 @@ def normalize(text: str) -> Tuple[str, List[int]]:
             chars.append(out)
             offsets.append(i)
     return "".join(chars), offsets
+
+
+def utf8_len(text: str) -> int:
+    """Size in UTF-8 bytes (broken emoji halves are allowed)."""
+    return len(text.encode("utf-8", "surrogatepass"))
+
+
+def split_text(clean: str, max_bytes: int, overlap_bytes: int) -> List[Span]:
+    """Cut a long text into (start, end) parts of at most `max_bytes`, each repeating the end of the one before.
+
+    The overlap means a sentence that falls on a cut is still whole in one of the two parts.
+    """
+    overlap_bytes = min(overlap_bytes, max_bytes // 4)  # always move forward
+    parts, start = [], 0
+    while True:
+        end, used = start, 0
+        while end < len(clean) and used + utf8_len(clean[end]) <= max_bytes:
+            used += utf8_len(clean[end])
+            end += 1
+        if end >= len(clean):
+            return parts + [(start, len(clean))]
+        # Prefer to cut at a line break, then at a space, if there is one in the last quarter.
+        near_end = start + (end - start) * 3 // 4
+        cut = clean.rfind("\n", near_end, end)
+        if cut < 0:
+            cut = clean.rfind(" ", near_end, end)
+        if cut >= 0:
+            end = cut + 1
+        parts.append((start, end))
+        back, used = end, 0
+        while back > start + 1 and used < overlap_bytes:
+            back -= 1
+            used += utf8_len(clean[back])
+        start = back
+
+
+# "user:", "[3] assistant:" and so on at the start of a line.
+_SPEAKER = re.compile(r"^[ \t]*(?:\[\d+\][ \t]*)?(?:user|assistant|system|developer|tool|human|ai|bot|customer|agent)[ \t]*:[ \t]*",
+                      re.IGNORECASE | re.MULTILINE)
+
+
+def is_chat(text: str) -> bool:
+    """True if the text looks like a pasted conversation: two or more lines that start with a speaker label."""
+    return len(_SPEAKER.findall(text)) >= 2
+
+
+def drop_speakers(text: str) -> str:
+    """The same text without the speaker labels."""
+    return _SPEAKER.sub("", text)
+
+
+def shorten(text: str, max_bytes: int) -> str:
+    """Keep the beginning and the end of `text` if it is longer than `max_bytes` (that is where requests usually are)."""
+    if utf8_len(text) <= max_bytes:
+        return text
+    raw = text.encode("utf-8", "surrogatepass")
+    head, tail = raw[:max_bytes // 2].decode("utf-8", "ignore"), raw[-(max_bytes // 2):].decode("utf-8", "ignore")
+    return head + "\n[... middle left out ...]\n" + tail
 
 
 def find_spans(clean: str, offsets: Sequence[int], quotes: Sequence[str]) -> List[Span]:

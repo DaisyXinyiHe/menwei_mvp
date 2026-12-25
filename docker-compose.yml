@@ -13,6 +13,7 @@ services:
       MENWEI_CONFIG: ${MENWEI_CONFIG:-/app/configs/laptop-cpu.toml}
       OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
       MENWEI_UI_TOKEN: ${MENWEI_UI_TOKEN:-}
+      MENWEI_ABOUT_AI: ${MENWEI_ABOUT_AI:-}    # what your AI does and can do: context for the judge
       MENWEI_JUDGE_MODEL: ${MENWEI_JUDGE_MODEL:-qwen3:4b}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}      # only used by configs/hosted-judge.toml
     volumes:
