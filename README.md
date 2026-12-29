@@ -92,8 +92,14 @@ A bigger model needs more memory (Docker's limit may need raising) and is slower
 The **Activity** tab lists every scan: the text, the verdict, the classifier's score, what the judge said and why, and your label.
 **Every scanned text is saved** on your computer for this. To save none, set `store_content = false` in `configs/laptop-cpu.toml`.
 
-Everyone who can open the page can read that log. The port is only open to your own computer by default. If you share it, first put
-`MENWEI_UI_TOKEN=<a long random string>` in a file named `.env` and run the last command again: Review, Actions, Activity, Label and Thresholds then ask for that key.
+Everyone who can open the page can read that log. The port is only open to your own computer by default. If you share it, first set a key of your own.
+This command makes a random one and saves it as `MENWEI_UI_TOKEN` in a file named `.env`, which git ignores:
+
+```bash
+python3 -c "import secrets; print('MENWEI_UI_TOKEN=' + secrets.token_urlsafe(32))" >> .env
+```
+
+Then run `docker compose --profile ollama up -d` so that Menwei reads it. Review, Actions, Activity, Label and Thresholds now ask for that key: open `.env` to copy it. Never publish it.
 
 [INSTALL.md](INSTALL.md) covers other setups: no judge, a hosted judge, Ollama outside Docker, and running without Docker.
 
