@@ -3,7 +3,8 @@
 
 [detector]
 thresholds_file = "${MENWEI_THRESHOLDS:-/data/thresholds.json}"   # lets the UI apply / pin thresholds
-low = 0.05              # score below this and no rule hit -> benign, judge skipped
+phrases_file = "${MENWEI_PHRASES:-/data/phrases.json}"            # attack phrases that are blocked at once, edited in the Rule recommendation tab
+low = 0.05              # score below this -> benign, judge skipped
 high = 0.5              # score at or above this -> attack, judge skipped
 judge_mode = "band"     # "band" = judge only the middle band; "all" = judge everything (slow, for testing)
 part_bytes = 4000       # text too long for one judge call is cut into overlapping parts of this size
@@ -12,7 +13,7 @@ max_judge_calls = 8     # parts of one long text the judge may read; doubtful pa
 # "Answers customers' questions. It can send email and look up orders." The same request can be harmless for one AI and an
 # attack on another. With Docker, set MENWEI_ABOUT_AI in the .env file. Empty = the judge has to guess.
 about_ai = "${MENWEI_ABOUT_AI:-}"
-span_budget = 40        # max extra classifier calls when you ask for an explanation (explain = true)
+span_budget = 40        # extra classifier calls to find the words to highlight, only for attacks: stop searching after about this many
 
 [classifier]
 type = "hf"

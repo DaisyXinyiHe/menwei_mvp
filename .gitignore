@@ -18,6 +18,13 @@ thresholds.json
 policy.json
 records.json
 
+# Downloaded benchmark datasets and their results: licences may not allow publishing the texts
+benchmark_data/
+
+# Kept on this computer. custom_plugins.py was committed before this rule, so git still follows it
+examples/
+tests/test_samples.py
+
 # macOS and notebooks
 .DS_Store
 .ipynb_checkpoints/

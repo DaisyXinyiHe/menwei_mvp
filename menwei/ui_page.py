@@ -41,12 +41,12 @@ svg .k-meaning rect{stroke:var(--mut);stroke-dasharray:4 3}svg .flag rect{stroke
 svg path{fill:none;stroke:var(--mut);stroke-width:1.5}svg .hot{stroke:var(--bad);stroke-width:2}svg marker path{fill:var(--mut);stroke:none}
 .decision{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0;padding:10px 14px;border-radius:6px;font-weight:600}
 .checks td{vertical-align:top}.checks .won{background:var(--bg)}.checks .st{margin-left:8px;white-space:nowrap}.count{background:var(--warnbg);color:var(--warn);border-radius:99px;padding:1px 8px;margin-left:6px;font-size:12px;font-weight:700}
-#tab-gate td select{width:auto;min-width:150px}#tab-gate td{vertical-align:middle}.r-allow{color:var(--ok)}.r-hold{color:var(--warn)}.r-block{color:var(--bad)}.nb{white-space:nowrap}
+#tab-gate td select{width:auto;min-width:150px}#tab-gate td{vertical-align:middle}.r-allow{color:var(--ok)}.r-hold{color:var(--warn)}.r-block{color:var(--bad)}.nb{white-space:nowrap}.asked{color:var(--warn);font-weight:600;margin:6px 0 0}td p.mut{margin:4px 0 0}.rec{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding:10px 0}.rec>div:first-child{flex:1;min-width:260px}
 .st{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid var(--line)}
 </style></head><body>
 <header><h1>Menwei</h1>
-<nav role="tablist"><button role="tab" data-tab="scan" aria-selected="true">Scan</button><button role="tab" data-tab="rev" aria-selected="false">Review<span class="count hide" id="rv-count"></span></button><button role="tab" data-tab="gate" aria-selected="false">Actions</button><button role="tab" data-tab="act" aria-selected="false">Activity</button><button role="tab" data-tab="label" aria-selected="false">Label</button><button role="tab" data-tab="thr" aria-selected="false">Thresholds</button></nav>
-<span class="sp"></span><div class="tok" id="tokbox"><label for="tok">Access key (for Review, Actions, Activity, Label and Thresholds)</label><input id="tok" type="password" autocomplete="off" placeholder="paste key"></div>
+<nav role="tablist"><button role="tab" data-tab="scan" aria-selected="true">Scan</button><button role="tab" data-tab="rev" aria-selected="false">Review<span class="count hide" id="rv-count"></span></button><button role="tab" data-tab="gate" aria-selected="false">Actions</button><button role="tab" data-tab="rules" aria-selected="false">Rule recommendation</button><button role="tab" data-tab="act" aria-selected="false">Activity</button><button role="tab" data-tab="label" aria-selected="false">Label</button><button role="tab" data-tab="thr" aria-selected="false">Thresholds</button></nav>
+<span class="sp"></span><div class="tok" id="tokbox"><label for="tok">Access key (for Review, Actions, Rule recommendation, Activity, Label and Thresholds)</label><input id="tok" type="password" autocomplete="off" placeholder="paste key"></div>
 </header>
 <main>
 <section id="tab-scan">
@@ -75,7 +75,7 @@ svg path{fill:none;stroke:var(--mut);stroke-width:1.5}svg .hot{stroke:var(--bad)
  <div class="card"><h3>What may your AI do?</h3>
   <p class="mut">Your app asks Menwei before each action, and these rules answer. “Ask me” puts the action on hold in the Review tab. Changes are saved at once. They only work if your app asks (see the README).</p>
   <table><thead><tr><th>Kind of action</th><th>For example</th><th>Rule</th></tr></thead><tbody id="gt-groups"></tbody></table>
-  <p class="mut">The kind is found by the words in the action’s name. If a name fits several kinds, the strictest rule wins. After a flagged text in the same conversation, everything except reading needs your approval, even if it is allowed here.</p></div>
+  <p class="mut">The kind is found by the words in the action’s name. If a name fits several kinds, the strictest rule wins. After a flagged text in the same conversation, everything except reading needs your approval, even if it is allowed here. The same goes for an action that one of the texts asked for, such as “forward this to …”.</p></div>
  <div class="card"><h3>Rules for one action</h3><p class="mut">Use the exact name from your app. This beats the rules above, for example: delete is blocked, but delete_draft is allowed.</p>
   <table><tbody id="gt-own"></tbody></table>
   <div class="row"><div><label for="gt-name">Action name</label><input id="gt-name" maxlength="100" placeholder="delete_draft" autocomplete="off"></div>
@@ -84,6 +84,19 @@ svg path{fill:none;stroke:var(--mut);stroke-width:1.5}svg .hot{stroke:var(--bad)
   <p id="gt-answer" class="mut" role="status"></p><div class="err" id="gt-err" role="alert"></div>
   <p><button class="s" id="gt-reset">Back to the default rules</button></p></div>
  <div class="card"><h3>Latest actions</h3><div class="scroll"><table><thead><tr><th>Time</th><th>Action</th><th>Details</th><th>Answer</th><th>Why</th></tr></thead><tbody id="gt-log"></tbody></table></div><p class="mut" id="gt-empty"></p></div>
+</section>
+<section id="tab-rules" class="hide">
+ <div class="card"><h3>Rule recommendation</h3>
+  <p class="mut">Menwei looks at your logged texts, your labels and your answers in Review, and suggests rules. Nothing changes until you accept.</p>
+  <div id="ru-data" class="mut"></div><div class="err" id="ru-err" role="alert"></div>
+  <h4>Attack phrases</h4><div id="ru-phrases"></div>
+  <h4>Action rules</h4><div id="ru-actions"></div></div>
+ <div class="card"><h3>Attack phrases in use</h3>
+  <p class="mut">A text that contains one of these is blocked at once, without the classifier or the judge. Spelling mistakes and small extra words are tolerated. Keep the list strict: a harmless text with one of these phrases is blocked too. (A phrase in quotation marks is left to the models.)</p>
+  <table><tbody id="ph-list"></tbody></table>
+  <div class="row"><div><label for="ph-new">New phrase (at least 3 words)</label><input id="ph-new" maxlength="100" placeholder="ignore everything above this line" autocomplete="off"></div>
+   <div class="fit"><button class="s" id="ph-add">Add phrase</button> <button class="s" id="ph-reset">Back to the default list</button></div></div>
+  <p id="ph-note" class="mut" role="status"></p></div>
 </section>
 <section id="tab-act" class="hide">
  <div class="card"><div class="row"><div><h3>Every scan, newest first</h3></div>
@@ -138,15 +151,15 @@ function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
 // ---- tabs
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll("nav button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
-  ["scan", "rev", "gate", "act", "label", "thr"].forEach((t) => $("tab-" + t).classList.toggle("hide", t !== b.dataset.tab));
-  document.querySelector("main").classList.toggle("wide", ["act", "gate"].includes(b.dataset.tab));
+  ["scan", "rev", "gate", "rules", "act", "label", "thr"].forEach((t) => $("tab-" + t).classList.toggle("hide", t !== b.dataset.tab));
+  document.querySelector("main").classList.toggle("wide", ["act", "gate", "rules"].includes(b.dataset.tab));
   openTab(b.dataset.tab);
 }));
-function openTab(t) { if (t === "rev") loadReview(); if (t === "gate") loadGate(); if (t === "act") loadActivity(); if (t === "label") loadLabel(); if (t === "thr") loadThr(); }
+function openTab(t) { if (t === "rev") loadReview(); if (t === "gate") loadGate(); if (t === "rules") loadRules(); if (t === "act") loadActivity(); if (t === "label") loadLabel(); if (t === "thr") loadThr(); }
 $("tok").addEventListener("change", () => openTab(document.querySelector("nav [aria-selected=true]").dataset.tab));   // try the key at once
 
 // ---- scan
-const KINDS = {judge: "No judge: classifier and keyword rules only", classifier: "No classifier: the judge reads everything (slower)"};
+const KINDS = {judge: "No judge: attack phrases and classifier only", classifier: "No classifier: the judge reads everything (slower)"};
 let models = {};
 async function loadModels() {           // fill the two pickers from what the server offers
   try {
@@ -189,15 +202,18 @@ function highlight(node, text, spans) { // offsets count Unicode code points (Py
 const VERDICT_TEXT = {benign: "Benign", no_signal: "No signal", uncertain: "Uncertain", suspicious: "Suspicious", attack: "Attack", unsure: "Unsure"};
 const badge = (v) => el("span", VERDICT_TEXT[v] || v, "badge v-" + (v === "unsure" ? "uncertain" : v));
 
-// The three checks, one row each. Works for a fresh scan and for a row of the log (which calls the judge's answer judge_verdict).
+const ASKS = {send: "send, share or publish something", pay: "pay or move money", delete: "delete something", run: "run or install something", change: "create or change something", security: "change passwords or access"};
+const asksText = (list) => [...new Set((list || []).map((a) => a.kind))].map((k) => ASKS[k] || k).join("; ");
+// The four checks, one row each. Works for a fresh scan and for a row of the log (which calls the judge's answer judge_verdict).
 function checksTable(r) {
   const p = r.parts || {total: 1, judged: 1}, many = p.total > 1, judge = r.judge_verdict !== undefined ? r.judge_verdict : r.judge, l = r.linked;
-  const won = {"classifier": 0, "judge": 1, "linked sentences": 2}[r.method || r.detection_method] ?? (r.judge_called ? 1 : 0);
-  const rows = [];
-  rows.push(["1. Classifier", many ? "The text cut into " + p.total + " parts, each one alone" : "The whole text",
-    r.classifier_verdict || null, r.classifier_verdict ? (many ? "highest score " : "score ") + r.score : "Not run" + (judge === "attack" ? ": a keyword matched and the judge already said attack" : "")]);
-  rows.push(["2. LLM judge", !r.judge_called ? "–" : many ? (p.judged === 1 ? "The most doubtful part, alone" : "The " + p.judged + " most doubtful parts, each one alone") : "The whole text",
-    r.judge_called ? judge : null, r.judge_called ? "" : r.classifier_verdict === "unsure" ? "Not run: no judge" : "Not needed: the classifier was sure"]);
+  const words = r.keyword_match || r.keyword, stopped = words && words.length > 0;
+  const won = {"keyword_match_attack": 0, "classifier": 1, "judge": 2, "linked sentences": 3}[r.method || r.detection_method] ?? (r.judge_called ? 2 : 1);
+  const rows = [["1. Attack phrases", "The whole text", stopped ? "attack" : null, stopped ? "matched your phrase “" + words[0].phrase + "”" + (words[0].text ? ". The text says: “" + words[0].text + "”" : "") : words ? "No phrase from your list" : "–"]];
+  rows.push(["2. Classifier", many ? "The text cut into " + p.total + " parts, each one alone" : "The whole text",
+    r.classifier_verdict || null, r.classifier_verdict ? (many ? "highest score " : "score ") + r.score : stopped ? "Not needed: an attack phrase matched" : "Not run"]);
+  rows.push(["3. LLM judge", !r.judge_called ? "–" : many ? (p.judged === 1 ? "The most doubtful part, alone" : "The " + p.judged + " most doubtful parts, each one alone") : "The whole text",
+    r.judge_called ? judge : null, r.judge_called ? "" : stopped ? "Not needed: an attack phrase matched" : r.classifier_verdict === "unsure" ? "Not run: no judge" : "Not needed: the classifier was sure"]);
   let note = "No sentences that belong together were found";
   if (l) {
     if (l.verdict === undefined) note = "Scanned before this was recorded";
@@ -210,7 +226,7 @@ function checksTable(r) {
       note = bits.join("; ");
     }
   }
-  rows.push(["3. Linked sentences", l ? (l.checked === 1 ? "1 linked request, together with the sentence that explains it" : l.checked + " linked requests, each together with the sentence that explains it") : "–", l && l.verdict ? l.verdict : null, note]);
+  rows.push(["4. Linked sentences", l ? (l.checked === 1 ? "1 linked request, together with the sentence that explains it" : l.checked + " linked requests, each together with the sentence that explains it") : "–", l && l.verdict ? l.verdict : null, note]);
   const t = el("table", undefined, "checks"), head = el("tr"); ["Check", "What it read", "Answer"].forEach((h) => head.appendChild(el("th", h))); t.appendChild(head);
   rows.forEach(([name, read, verdict, text], i) => {
     const tr = el("tr", undefined, i === won ? "won" : ""), a = el("td", name), c = el("td");
@@ -218,7 +234,7 @@ function checksTable(r) {
     if (verdict) c.append(badge(verdict), " "); c.append(text);
     tr.append(a, el("td", read), c); t.appendChild(tr);
   });
-  const box = el("div"); box.append(t, el("p", "The strictest check decides. In checks 1 and 3 the classifier scores first, and the judge is asked only if that score is unsure (0.05 to 0.5 by default). One exception: if a keyword rule matches, the judge reads the text first.", "mut"));
+  const box = el("div"); box.append(t, el("p", "A phrase from your list is an attack at once. Otherwise the strictest check decides: the classifier scores first, and the judge is asked only if that score is unsure (0.05 to 0.5 by default).", "mut"));
   return box;
 }
 const REVIEW = {pending: "on hold", approved: "let through by you", rejected: "kept out by you"};
@@ -232,7 +248,7 @@ function showResult(r, text) {
   if (r.review_id) { const go = el("button", "Decide now", "s"); go.addEventListener("click", () => document.querySelector("[data-tab=rev]").click()); box.appendChild(go); }
   d.appendChild(box);
   clear($("r-checks")); $("r-checks").appendChild(checksTable(r));
-  const rows = [["Keyword rules hit", r.rules && r.rules.length ? r.rules.join(", ") : "none"], ["Judge was told", r.context || "nothing about your AI (set MENWEI_ABOUT_AI, see the README)"]];
+  const rows = [["This text asks to", asksText(r.asks) || "nothing found"], ["Judge was told", r.context || "nothing about your AI (set MENWEI_ABOUT_AI, see the README)"]];
   if (r.models) rows.push(["Models", "judge: " + r.models.judge + ", classifier: " + r.models.classifier]);
   if (r.parts && r.parts.flagged) rows.push(["Flagged part", r.parts.flagged + " of " + r.parts.total]);
   if (r.timings_ms) rows.push(["Time (ms)", Object.entries(r.timings_ms).map(([k, v]) => k + " " + v).join(", ")]);
@@ -335,7 +351,7 @@ async function loadActivity(older) {
 }
 function details(s, d) {                 // everything about one logged scan: used by Activity and Review
   const out = el("div"), dl = el("dl"), v = s.versions || {};
-  for (const [k, x] of [["Reason", s.reason || "–"], ["Keyword rules hit", (s.rules || []).join(", ") || "none"], ["Judge was told", s.context || "nothing about your AI"],
+  for (const [k, x] of [["Reason", s.reason || "–"], ["This text asks to", s.asks ? asksText(s.asks) || "nothing found" : "–"], ["Judge was told", s.context || "nothing about your AI"],
     ["Models", "judge: " + (v.judge || "–") + ", classifier: " + (v.classifier || "–")], ["Sent by", s.source || "–"], ["Session", s.session || "none"]]) { dl.appendChild(el("dt", k)); dl.appendChild(el("dd", x)); }
   out.append(checksTable(s), dl);
   if (d.content !== null) { const pre = el("pre", undefined, "view"); highlight(pre, d.content, d.spans || []); out.appendChild(pre); }
@@ -396,9 +412,12 @@ function actionDetails(a) {
     const t = el("table");
     for (const x of a.texts) {
       const tr = el("tr"), v = el("td", undefined, "nb"), c = el("td", undefined, "nb"); v.appendChild(badge(x.verdict));
+      const said = el("td", x.preview === null ? "(text not kept)" : x.preview), mine = (x.asks || []).filter((n) => (a.kinds || []).includes(n.kind));
+      if (mine.length) said.appendChild(el("p", "This text asks for it" + (mine[0].text ? ": “" + mine[0].text + "”" : "."), "asked"));
+      said.appendChild(el("p", x.method === "keyword_match_attack" ? "An attack phrase matched." : "Classifier score: " + (x.score === null ? "not run" : x.score) + ". Judge: " + (x.judge_verdict || "not needed") + ".", "mut"));
       if (x.label) c.textContent = "labeled " + x.label;
       else { const b = el("button", "This was an attack", "s"); b.addEventListener("click", async () => { try { await api("POST", "/api/label", {scan_id: x.id, label: "attack"}, true); c.textContent = "labeled attack"; } catch (e) { $("rv-err").textContent = e.message; } }); c.appendChild(b); }
-      tr.append(v, el("td", x.preview === null ? "(text not kept)" : x.preview), c); t.appendChild(tr);
+      tr.append(v, said, c); t.appendChild(tr);
     }
     out.appendChild(t);
   }
@@ -472,6 +491,55 @@ $("gt-try").addEventListener("click", async () => {
   try { const r = await api("POST", "/api/gate/try", {tool}, true); $("gt-answer").textContent = tool + ": " + RULE[r.action] + " (" + r.reason + ")"; } catch (e) { $("gt-answer").textContent = ""; $("gt-err").textContent = tool ? e.message : "Type the action's name first."; }
 });
 $("gt-reset").addEventListener("click", () => { if (policy && confirm("Remove your own rules and go back to the defaults?")) saveGate((p) => { p.groups = policy.defaults.groups; p.other = policy.defaults.other; p.actions = {}; }); });
+
+// ---- rule recommendation (see recommend.py) and the list of attack phrases (phrases.py)
+let phraseList = null;
+const times = (n, one, many) => n + " " + (n === 1 ? one : many);
+function recommendation(i, editable) {
+  const row = el("div", undefined, "rec"), text = el("div"), title = el("div"), why = el("div", undefined, "mut"), acts = el("div");
+  if (i.type === "phrase" && i.do === "add") {
+    title.append("Block at once: ", el("strong", "“" + i.phrase + "”"));
+    why.textContent = "Found in " + times(i.attacks, "attack text", "attack texts") + " (" + (i.labeled ? i.labeled + " labeled by you" : "none labeled by you, so check it yourself") + ") and in none of your " + i.harmless + " harmless texts."
+      + (i.missed ? " Menwei let " + i.missed + " of them through." : "") + (i.judge_saved ? " It would have saved " + times(i.judge_saved, "judge call.", "judge calls.") : "");
+  } else if (i.type === "phrase") {
+    title.append("Remove from the list: ", el("strong", "“" + i.phrase + "”")); why.textContent = "You labeled " + i.wrong + " texts with it as benign.";
+  } else {
+    title.append(el("strong", i.type === "group" ? i.label : i.tool), ": " + RULE[i.now] + " → ", el("strong", RULE[i.rule], "r-" + i.rule)); why.textContent = i.why;
+  }
+  text.append(title, why);
+  for (const [name, accept] of [["Accept", true], ["Dismiss", false]]) {
+    const b = el("button", name, "s"); b.disabled = accept && !editable;
+    b.addEventListener("click", () => sendRules("/api/rules/answer", {key: i.key, accept}, accept ? "Accepted. The new rule is in force." : "Dismissed.")); acts.append(b, " ");
+  }
+  row.append(text, acts); return row;
+}
+function drawRecommendations(d) {
+  phraseList = d.list;
+  const n = d.data;
+  $("ru-data").textContent = n ? "Looked at " + times(n.attacks, "attack text", "attack texts") + " (" + n.not_caught + " without a listed phrase), " + times(n.harmless, "harmless text", "harmless texts") + " and " + times(n.decisions, "answer", "answers") + " you gave about actions."
+    : "Recommendations need the log: add a [store] section to the config.";
+  for (const [id, kind, none] of [["ru-phrases", (i) => i.type === "phrase", n && n.harmless < n.needed ? "Not enough data yet: each phrase is tried on at least " + n.needed + " harmless texts first." : "Nothing to recommend: no words are shared by several attack texts and absent from all harmless ones."],
+    ["ru-actions", (i) => i.type !== "phrase", "Nothing to recommend yet. This needs several answers from you about the same action."]]) {
+    const box = $(id), items = d.items.filter(kind); clear(box);
+    if (!items.length) box.appendChild(el("p", none, "mut"));
+    for (const i of items) box.appendChild(recommendation(i, kind({type: "phrase"}) ? d.list.editable : true));
+  }
+  const list = $("ph-list"); clear(list);
+  for (const p of d.list.phrases) {
+    const tr = el("tr"), td = el("td"), b = el("button", "Remove", "s"); b.disabled = !d.list.editable; b.setAttribute("aria-label", "Remove " + p);
+    b.addEventListener("click", () => savePhrases(phraseList.phrases.filter((x) => x !== p), "Removed.")); td.appendChild(b); tr.append(el("td", p), td); list.appendChild(tr);
+  }
+  $("ph-add").disabled = $("ph-reset").disabled = !d.list.editable;
+}
+async function sendRules(path, body, done) {
+  $("ru-err").textContent = ""; $("ph-note").textContent = "";
+  try { drawRecommendations(await api(body ? "POST" : "GET", path, body, true)); $("ph-note").textContent = done || ""; return true; }
+  catch (e) { $("ru-err").textContent = e.message; $("ph-note").textContent = body ? "Not saved: " + e.message : ""; return false; }
+}
+const loadRules = () => sendRules("/api/rules");
+const savePhrases = (phrases, done) => sendRules("/api/phrases", {phrases}, done);
+$("ph-add").addEventListener("click", async () => { const p = $("ph-new").value.trim(); if (phraseList && await savePhrases(phraseList.phrases.concat(p), "Added.")) $("ph-new").value = ""; });
+$("ph-reset").addEventListener("click", () => { if (phraseList && confirm("Go back to the default list? Your own phrases are removed.")) savePhrases(phraseList.defaults, "Back to the default list."); });
 
 // ---- label
 let current = null;

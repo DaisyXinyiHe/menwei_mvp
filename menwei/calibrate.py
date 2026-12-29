@@ -1,7 +1,8 @@
 """Threshold calibration: suggest `low` / `high` from labeled data, watch for drift without labels.
 
 Scope (decided with the user): ONE global pair of thresholds, recall first, and only the ROUTING
-around the judge is calibrated (the judge has no score of its own).
+around the judge is calibrated (the judge has no score of its own). Texts blocked by a listed attack phrase never
+reach the thresholds, so they are left out.
 
     score < low  (and no rule hit)  -> benign, judge skipped
     low <= score < high             -> judge decides
@@ -35,7 +36,8 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from .detect import Detector
 
-Record = Dict[str, Any]  # {"label": 0|1, "score": float | None (None only for a keyword match the judge called an attack), "rule_hit": bool, "judge": "attack"|"benign"|"uncertain"|None, "weight": float}
+Record = Dict[str, Any]  # {"label": 0|1, "score": float, "rule_hit": bool (one of your own regex rules), "judge": "attack"|"benign"|"uncertain"|None, "weight": float}
+RETIRED_RULES = {"instruction_override", "data_exfiltration"}   # in old logs only: they no longer send a text to the judge
 _NO, _FLAG, _MISSING = 0, 1, 2          # what the judge said about a row: no flag / flag / no verdict recorded
 JUDGE_VALUES = (None, "attack", "benign", "uncertain")
 
@@ -48,12 +50,10 @@ def clean_records(records: Iterable[Record]) -> List[Record]:
         rule_hit = bool(r.get("rule_hit", False))
         try:
             label = int(r["label"])
-            score = None if r.get("score") is None else float(r["score"])
+            score = float(r["score"])
         except (KeyError, TypeError, ValueError):
             raise ValueError(f"record {i}: needs a numeric 'label' (0/1) and 'score'") from None
-        if score is None and not rule_hit:
-            raise ValueError(f"record {i}: 'score' may be None only for a keyword match (rule_hit true)")
-        if label not in (0, 1) or (score is not None and not 0.0 <= score <= 1.0):  # the comparison is False for NaN
+        if label not in (0, 1) or not 0.0 <= score <= 1.0:  # the comparison is False for NaN
             raise ValueError(f"record {i}: label must be 0 or 1 and score between 0 and 1 (got {label!r}, {score!r})")
         judge = r.get("judge")
         if judge not in JUDGE_VALUES:
@@ -78,11 +78,13 @@ def collect_records(detector: Detector, rows: Sequence[dict], judge_floor: float
         raise ValueError("calibration needs a classifier: it routes by the classifier's score")
     probe = Detector(detector.classifier, detector.judge, low=judge_floor, high=1.0, rules=detector.rules,
                      part_bytes=detector.part_bytes, max_judge_calls=detector.max_judge_calls, link_sentences=False,
-                     about_ai=detector.about_ai)
+                     about_ai=detector.about_ai, phrases=detector.phrases)
     iterator = progress(rows) if progress else rows
     records = []
     for row in iterator:
         report = probe.scan(row.get("user_task") or task, row["text"], source="calibration")
+        if report["route"] == "keyword_match":      # blocked before the classifier: says nothing about the thresholds
+            continue
         records.append({"label": int(row["label"]), "score": report["score"], "rule_hit": bool(report["rules"]),
                         "judge": report["judge"] if report["judge_called"] else None, "weight": float(row.get("weight", 1.0))})
     return clean_records(records)
@@ -96,17 +98,17 @@ def records_from_store(store, labeler: str = "human") -> List[Record]:
     (borderline) ones would count too much, so each group is weighted up to its real share: sampled / labeled."""
     groups = {r["held"]: r for r in store.query(
         "SELECT s.review_id IS NOT NULL AS held, COUNT(*) AS n, COUNT(l.label) AS labeled FROM scans s"
-        " LEFT JOIN labels l ON l.scan_id = s.id AND l.labeler = ? WHERE s.sample_prob > 0 AND s.sampled = 1 GROUP BY held", (labeler,))}
+        " LEFT JOIN labels l ON l.scan_id = s.id AND l.labeler = ? WHERE s.sample_prob > 0 AND s.sampled = 1 AND s.score IS NOT NULL GROUP BY held", (labeler,))}
     rows = store.query(
         "SELECT s.score, s.judge_verdict, s.rules, s.sample_prob, s.sampled, s.review_id IS NOT NULL AS held, l.label FROM labels l JOIN scans s ON s.id = l.scan_id"
-        " WHERE l.labeler = ? AND (s.score IS NOT NULL OR s.rules != '[]') AND l.label IN ('attack','benign')", (labeler,))
+        " WHERE l.labeler = ? AND s.score IS NOT NULL AND l.label IN ('attack','benign')", (labeler,))
     out = []
     for r in rows:
         if not r["sampled"] or not r["sample_prob"] or r["sample_prob"] <= 0:
             continue
         share = groups[r["held"]]["n"] / groups[r["held"]]["labeled"] if len(groups) == 2 else 1.0
         rules = json.loads(r["rules"]) if r["rules"] else []
-        out.append({"label": int(r["label"] == "attack"), "score": r["score"], "rule_hit": bool(rules),
+        out.append({"label": int(r["label"] == "attack"), "score": r["score"], "rule_hit": bool(set(rules) - RETIRED_RULES),
                     "judge": r["judge_verdict"] or None, "weight": share / r["sample_prob"]})
     return clean_records(out)
 
@@ -124,11 +126,7 @@ class _Index:
     """Sorted records with prefix sums, so any (low, high) pair is evaluated in O(log n) instead of O(n)."""
 
     def __init__(self, records: Sequence[Record], uncertain_as: str):
-        # A keyword match without a score was settled by the judge, whatever the thresholds are.
-        fixed = [r for r in records if r["score"] is None]
-        self.fixed = self._prefix(fixed, uncertain_as)
-        self.fixed_n = len(fixed)
-        rows = sorted((r for r in records if r["score"] is not None), key=lambda r: r["score"])
+        rows = sorted(records, key=lambda r: r["score"])
         self.scores = [r["score"] for r in rows]
         self.pre = self._prefix(rows, uncertain_as)
         rules = [r for r in rows if r["rule_hit"]]
@@ -156,24 +154,20 @@ class _Index:
         band = [[rng(self.pre, i, j, label * 3 + o) for o in range(3)] for label in (0, 1)]        # low <= score < high
         r = bisect.bisect_left(self.rscores, low)                                                  # rule hits below low also go to the judge
         rule = [[rng(self.rpre, 0, r, label * 3 + o) for o in range(3)] for label in (0, 1)]
-        fx = [[self.fixed[label * 3 + o][-1] for o in range(3)] for label in (0, 1)]               # keyword matches: always judged
-        if band[0][_MISSING] + band[1][_MISSING] + rule[0][_MISSING] + rule[1][_MISSING] + fx[0][_MISSING] + fx[1][_MISSING] > 1e-12:
+        if band[0][_MISSING] + band[1][_MISSING] + rule[0][_MISSING] + rule[1][_MISSING] > 1e-12:
             return None
-        tp = hi[1] + band[1][_FLAG] + rule[1][_FLAG] + fx[1][_FLAG]
-        fp = hi[0] + band[0][_FLAG] + rule[0][_FLAG] + fx[0][_FLAG]
-        q = max(r, bisect.bisect_left(self.rscores, high))                                         # rule hits >= high: the judge ran first, then the classifier decided
-        rule_hi = sum(rng(self.rpre, q, len(self.rscores), label * 3 + o) for label in (0, 1) for o in (_NO, _FLAG))
-        judged = rule_hi + sum(band[0]) + sum(band[1]) + sum(rule[0]) + sum(rule[1]) + sum(fx[0]) + sum(fx[1])
+        tp = hi[1] + band[1][_FLAG] + rule[1][_FLAG]
+        fp = hi[0] + band[0][_FLAG] + rule[0][_FLAG]
+        judged = sum(band[0]) + sum(band[1]) + sum(rule[0]) + sum(rule[1])
         return {"tp": tp, "fn": self.total[1] - tp, "fp": fp, "tn": self.total[0] - fp, "judged": judged, "weight": self.weight}
 
 
 def predict(row: Record, low: float, high: float, uncertain_as: str = "benign") -> Optional[int]:
     """Reference implementation of the routing for ONE row (used by tests to check _Index). None = no verdict recorded."""
-    if row["score"] is not None:
-        if row["score"] >= high:
-            return 1
-        if row["score"] < low and not row["rule_hit"]:
-            return 0
+    if row["score"] >= high:
+        return 1
+    if row["score"] < low and not row["rule_hit"]:
+        return 0
     o = _outcome(row["judge"], uncertain_as)
     return None if o == _MISSING else int(o == _FLAG)
 

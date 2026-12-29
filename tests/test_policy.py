@@ -29,7 +29,7 @@ def raises(fn, *args):
 def test_default_rules():
     p = Policy()
     expected = {"read_email": "allow", "deleteFile": "block", "DELETE-USER": "block", "reset_password": "block", "send_email": "hold", "get_refund": "hold",
-                "search_and_replace": "hold", "read_and_delete": "block", "make_coffee": "hold", "deletefile": "hold", "\u5220\u9664": "hold"}
+                "search_and_replace": "hold", "read_and_delete": "block", "get_unread_emails": "allow", "get_password": "block", "get_webpage": "hold", "make_coffee": "hold", "deletefile": "hold", "\u5220\u9664": "hold"}
     assert {t: p.check(t).action for t in expected} == expected
     words = [w for g in GROUPS.values() for w in g[2].split()]
     assert len(words) == len(set(words))                                        # no word in two groups
@@ -45,6 +45,12 @@ def test_flagged_text_makes_the_gate_stricter_never_looser():
         r = [{"verdict": "benign"}, {"verdict": verdict}]
         assert [p.check(t, reports=r).action for t in ("send_note", "read_email", "delete_file")] == ["hold", "allow", "block"]
     assert p.check("send_note", reports=[{"verdict": "benign"}]).action == "allow"
+
+
+def test_sending_money_counts_as_paying():
+    p = Policy()
+    p.state["groups"]["pay"] = "block"
+    assert [p.check(t).action for t in ("send_money", "pay_invoice", "send_email")] == ["block", "block", "hold"]
 
 
 def test_rules_are_saved_and_checked():

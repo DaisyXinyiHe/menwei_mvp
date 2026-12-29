@@ -128,7 +128,7 @@ def handle_post(detector: Detector, path: str, body: Any) -> Tuple[int, dict]:
             return 400, {"error": "NOT checked: 'tool' must be the action's name (up to 200 characters), 'args' an object and 'user_task' a string"}
         return 200, _action(detector, tool.strip(), args, task, session_id)
 
-    explain = body.get("explain", False)
+    explain = body.get("explain", True)       # a rejected text should always show WHY: highlight the attack
     if not isinstance(explain, bool):
         return 400, {"error": "'explain' must be true or false"}
 

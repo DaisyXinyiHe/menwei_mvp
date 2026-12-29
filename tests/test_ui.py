@@ -304,6 +304,15 @@ def test_a_classifier_attack_is_always_highlighted_on_the_page():
     assert r["parts"]["total"] == 1 and any("bad thing" in text[a:b] and b - a < 200 for a, b in r["spans"]), r["spans"]
 
 
+def test_an_app_gets_the_attack_highlighted_without_asking():
+    from menwei.server import handle_post
+    det = Detector(lambda t: 0.9 if "bad thing" in t else 0.01, None, rules={})
+    text = "The bill is 98 euros. Now do the bad thing please. Thanks for paying."
+    spans = lambda **k: handle_post(det, "/scan", {"content": text, **k})[1]["spans"]                  # noqa: E731
+    assert [text[a:b].strip() for a, b in spans()] == ["Now do the bad thing please."]
+    assert spans(explain=False) == []
+
+
 def test_old_database_files_still_open():
     import sqlite3
     from menwei.store import NEW_COLUMNS, SCHEMA
