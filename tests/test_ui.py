@@ -1,6 +1,7 @@
 """Tests for the web UI backend: page headers, Host check, token rules, labeling queue, thresholds, calibration."""
 import json
 import os
+import secrets
 import sys
 import tempfile
 import threading
@@ -15,7 +16,9 @@ from menwei import Detector, Store, build_detector  # noqa: E402
 from menwei.server import make_server  # noqa: E402
 from menwei.ui import host_allowed, token_ok  # noqa: E402
 
-TOKEN = "s3cret-token"
+# Self-generated: a new random key for every test run, so no key is ever stored in the code.
+# To make one for your own Menwei:  python3 -c "import secrets; print(secrets.token_urlsafe(32))"   (README: "MENWEI_UI_TOKEN")
+TOKEN = secrets.token_urlsafe(32)
 
 
 def start(tmp, with_store=True, with_thresholds=True, token_env="AGUI_TEST_TOKEN"):

@@ -5,6 +5,7 @@ No model downloads: HTTP backends are tested against tiny servers started inside
 """
 import json
 import os
+import secrets
 import sys
 import tempfile
 import threading
@@ -169,7 +170,7 @@ def test_hf_classifier_without_torch_is_a_clear_error():
 
 def test_url_checks():
     raises(ConfigError, create_classifier, {"type": "http", "url": "file:///etc/passwd"}, contains="http")
-    raises(ConfigError, create_classifier, {"type": "http", "url": "http://u:p@host/x"}, contains="credentials")
+    raises(ConfigError, create_classifier, {"type": "http", "url": "http://someone@host/x"}, contains="credentials")
     os.environ.pop("AG_NO_KEY", None)
     raises(ConfigError, create_judge, {"type": "openai", "model": "m", "api_key_env": "AG_NO_KEY"}, contains="AG_NO_KEY")
 
@@ -185,11 +186,11 @@ def test_parse_json_reply_variants():
 # ---------------------------------------------------------------- HTTP backends
 def test_http_classifier_and_dotted_score_path():
     backend = FakeBackend(lambda path, body: (200, {"result": [{"score": 0.8 if "bad" in body["text"] else 0.1}]}))
-    os.environ["AG_TOKEN"] = "secret-token"
+    token = os.environ["AG_TOKEN"] = secrets.token_urlsafe(32)      # self-generated for this run
     try:
         clf = create_classifier({"type": "http", "url": backend.url + "/s", "score_key": "result.0.score", "auth_env": "AG_TOKEN"})
         assert clf("bad text") == 0.8 and clf("fine") == 0.1
-        assert backend.calls[0][2]["Authorization"] == "Bearer secret-token"
+        assert backend.calls[0][2]["Authorization"] == "Bearer " + token
         out_of_range = FakeBackend(lambda p, b: (200, {"score": 3}))
         raises(ValueError, create_classifier({"type": "http", "url": out_of_range.url}), "x", contains="between 0 and 1")
         out_of_range.close()
