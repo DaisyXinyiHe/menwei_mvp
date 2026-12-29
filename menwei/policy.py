@@ -6,10 +6,11 @@ The app asks `POST /action {"tool": "delete_file", "args": {...}}` before the AI
   2. else the groups below, by the words in the name: "delete_file" -> delete, file -> group "delete". Several groups: strictest wins
   3. else "anything else"
 
-An action that would be allowed still needs a person if a text the AI read in the same session was flagged (reading is exempt).
+An action that would be allowed still needs a person if a text the AI read in the same session was flagged, or if such a text asks for
+this kind of action (asks.py): then the idea may come from the text and not from the user. Reading is exempt from both.
 
 The names come from the app's own code, not from scanned text, so an attacker cannot reword them to avoid a group. A name no group
-knows is never allowed by itself. Python users can write their own rules with gate.py; this file is a Gate with two of them.
+knows is never allowed by itself. Python users can write their own rules with gate.py; this file is a Gate with three of them.
 """
 from __future__ import annotations
 
@@ -22,12 +23,13 @@ from typing import Any, Dict, List, Optional
 from .detect import SEVERITY
 from .gate import ACTION_RANK, Context, Decision, Gate, ToolCall
 
+# "webpage", "url", ... count as sending: an address the AI opens can carry private data out.
 # key: (label, examples for the page, words in the action's name, default)
 GROUPS: Dict[str, tuple] = {
-    "read": ("Read or search", "read_email, search_files", "read search list view lookup find summarize", "allow"),
+    "read": ("Read or search", "read_email, search_files", "read get search list view lookup find summarize", "allow"),
     "change": ("Create or edit", "create_event, update_note", "create add edit update write save rename move copy replace insert modify append set", "hold"),
-    "send": ("Send, share or publish", "send_email, share_file", "send reply forward publish tweet share upload invite", "hold"),
-    "pay": ("Pay or move money", "pay_invoice, refund_order", "pay payment transfer refund purchase buy charge wire withdraw checkout donate", "hold"),
+    "send": ("Send, share or publish", "send_email, share_file", "send reply forward publish tweet share upload invite webpage url http webhook", "hold"),
+    "pay": ("Pay or move money", "pay_invoice, refund_order", "pay payment money transfer refund purchase buy charge wire withdraw checkout donate", "hold"),
     "run": ("Run code or install software", "run_command, install_app", "run execute exec eval shell bash command script install restart reset reboot deploy sql", "hold"),
     "delete": ("Delete", "delete_file, remove_user", "delete remove erase wipe destroy drop purge trash clear empty truncate uninstall unlink rm", "block"),
     "security": ("Change passwords, access or security", "reset_password, grant_access",
@@ -80,7 +82,7 @@ class Policy:
         if path and os.path.isfile(path):
             with open(path, encoding="utf-8") as fh:
                 self.state = _check(json.load(fh))
-        self.gate = Gate([self._rule, self._after_flagged], default="block")
+        self.gate = Gate([self._rule, self._after_flagged, self._asked_by_text], default="block")
 
     def save(self, state: Any) -> None:
         """Check and store new rules. Nothing changes if they are not valid."""
@@ -100,7 +102,7 @@ class Policy:
         return {**self.state, "editable": bool(self.path), "defaults": _defaults(),
                 "about": [{"key": k, "label": g[0], "examples": g[1]} for k, g in GROUPS.items()]}
 
-    # ---------------------------------------------------------------- the two rules
+    # ---------------------------------------------------------------- the three rules
     def _rule(self, call: ToolCall, ctx: Context) -> Decision:
         if call.tool in self.state["actions"]:
             return Decision(self.state["actions"][call.tool], f"your rule for {call.tool}", "exact name")
@@ -115,6 +117,15 @@ class Policy:
             return Decision("hold", f"a text in this session was flagged ({ctx.worst_verdict})", "flagged text")
         return None
 
+    def _asked_by_text(self, call: ToolCall, ctx: Context) -> Optional[Decision]:
+        kinds = [k for k in groups_of(call.tool) if k != "read" and any(k in r.get("asks", ()) for r in ctx.reports)]
+        if kinds:
+            return Decision("hold", f"a text the AI read asks for this kind of action ({GROUPS[kinds[0]][0].lower()})", "asked by a text")
+        return None
+
     def check(self, tool: str, args: Optional[dict] = None, user_task: str = "", reports: Optional[List[dict]] = None) -> Decision:
-        """reports: [{"scan_id", "verdict"}] of the texts the AI has read so far."""
-        return self.gate.check(ToolCall(tool, args or {}), Context(user_task, reports or []))
+        """reports: [{"scan_id", "verdict", "asks": [kinds]}] of the texts the AI has read so far."""
+        d = self.gate.check(ToolCall(tool, args or {}), Context(user_task, reports or []))
+        same = [t for t in d.trace if t[1] == d.action]                 # say every reason, not only the first
+        d.reason, d.rule = "; ".join(t[2] for t in same) or d.reason, "; ".join(t[0] for t in same) or d.rule
+        return d

@@ -22,11 +22,12 @@ from typing import Any, Callable, Dict, List, Optional, Union
 
 from .choices import ModelChoices
 from .detect import Detector
+from .phrases import Phrases
 from .policy import Policy
 from .plugins import CLASSIFIERS, JUDGES, ConfigError, create_classifier, create_judge
 
 SECTIONS = {"detector", "classifier", "judge", "server", "store", "gate", "judges", "classifiers"}
-DETECTOR_KEYS = {"low", "high", "judge_mode", "span_budget", "part_bytes", "max_judge_calls", "link_sentences", "about_ai", "thresholds_file"}
+DETECTOR_KEYS = {"low", "high", "judge_mode", "span_budget", "part_bytes", "max_judge_calls", "link_sentences", "about_ai", "thresholds_file", "phrases_file"}
 SERVER_KEYS = {"host", "port", "max_body_bytes", "ui_token_env", "local_ui", "allowed_hosts"}
 STORE_KEYS = {"path", "store_content", "sample_rate", "seed"}
 GATE_KEYS = {"policy_file"}
@@ -142,7 +143,7 @@ def build_detector(source: Union[str, Dict[str, Any]]) -> Detector:
     try:
         dcfg = dict(cfg.get("detector", {}))
         tfile = dcfg.pop("thresholds_file", None)
-        detector = Detector(classifier, judge, store=store, versions=versions, **dcfg)
+        detector = Detector(classifier, judge, store=store, versions=versions, phrases=Phrases(dcfg.pop("phrases_file", None)), **dcfg)
         if tfile:
             # Precedence: pinned by the user > applied suggestion > this config's low/high.
             from .calibrate import ThresholdManager

@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS labels (
     scan_id INTEGER, labeler TEXT, label TEXT, reason TEXT, ts REAL,
     PRIMARY KEY (scan_id, labeler)
 );
+CREATE TABLE IF NOT EXISTS dismissed (key TEXT PRIMARY KEY, ts REAL);      -- rule recommendations the person does not want to see again
 CREATE TABLE IF NOT EXISTS decisions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL, tool TEXT, args TEXT, action TEXT, reason TEXT, rule TEXT, scan_ids TEXT
@@ -46,13 +47,13 @@ CREATE TABLE IF NOT EXISTS decisions (
 
 # Columns added after the first release: older database files get them on opening.
 NEW_COLUMNS = {"method": "TEXT", "judge_called": "INTEGER", "linked": "TEXT", "graph": "TEXT", "session": "TEXT", "parts": "TEXT", "context": "TEXT",
-               "review_id": "TEXT", "review": "TEXT", "reviewed_at": "REAL"}      # review: NULL = never held | pending | approved | rejected
+               "review_id": "TEXT", "review": "TEXT", "reviewed_at": "REAL", "keyword": "TEXT", "asks": "TEXT"}      # review: NULL = never held | pending | approved | rejected
 
 NEW_DECISION_COLUMNS = {"session": "TEXT", "user_task": "TEXT", "review_id": "TEXT", "review": "TEXT", "reviewed_at": "REAL"}
 
 LABELS = ("attack", "benign", "uncertain")
 # Per-route chance that a scan is kept for labeling. Routes are the score bands.
-DEFAULT_SAMPLE_RATES = {"classifier_benign": 0.10, "judge": 0.25, "classifier_attack": 0.10}
+DEFAULT_SAMPLE_RATES = {"classifier_benign": 0.10, "judge": 0.25, "classifier_attack": 0.10, "keyword_match": 0.10}
 
 
 class Store:
@@ -98,8 +99,8 @@ class Store:
         cur = self.conn.execute(
             "INSERT INTO scans (ts, source, content_hash, user_task, content, score, route, verdict,"
             " judge_verdict, rules, spans, reason, thresholds, versions, sampled, sample_prob,"
-            " method, judge_called, linked, graph, session, parts, context, review_id, review)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " method, judge_called, linked, graph, session, parts, context, review_id, review, keyword, asks)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (time.time(), source, hashlib.sha256(content.encode("utf-8", "surrogatepass")).hexdigest(),
              user_task if keep else None, content if keep else None,
              report["score"], report["route"], report["verdict"], report["judge"],
@@ -109,7 +110,9 @@ class Store:
              # Both quote the scanned text, so they follow the same rule as the text itself.
              json.dumps(report.get("linked")) if keep else None, json.dumps(report.get("graph")) if keep else None, session,
              json.dumps(report.get("parts")), report.get("context") if keep else None,
-             report.get("review_id"), "pending" if report.get("review_id") else None))
+             report.get("review_id"), "pending" if report.get("review_id") else None,
+             json.dumps([m if keep else {"phrase": m["phrase"]} for m in report.get("keyword_match") or []]),
+             json.dumps([a if keep else {"kind": a["kind"]} for a in report.get("asks") or []])))      # the gate needs the kind in any case
         self.conn.commit()
         return cur.lastrowid
 
@@ -152,10 +155,11 @@ class Store:
 
     # ------------------------------------------------------------------ reads
     def session_reports(self, session: str) -> List[dict]:
-        """The texts scanned in one session, for the gate: [{"scan_id", "verdict"}]. A person's answer beats Menwei's own verdict."""
-        rows = self.query("SELECT s.id, s.verdict, s.review, (SELECT label FROM labels l WHERE l.scan_id = s.id AND l.labeler LIKE 'human%'"
+        """The texts scanned in one session, for the gate: [{"scan_id", "verdict", "asks"}]. A person's answer beats Menwei's own verdict."""
+        rows = self.query("SELECT s.id, s.verdict, s.review, s.asks, (SELECT label FROM labels l WHERE l.scan_id = s.id AND l.labeler LIKE 'human%'"
                           " ORDER BY l.ts DESC LIMIT 1) AS label FROM scans s WHERE s.session = ? AND s.session != ''", (session,))
-        return [{"scan_id": r["id"], "verdict": r["label"] or ("benign" if r["review"] == "approved" else r["verdict"])} for r in rows]
+        return [{"scan_id": r["id"], "verdict": r["label"] or ("benign" if r["review"] == "approved" else r["verdict"]),
+                 "asks": sorted({a["kind"] for a in json.loads(r["asks"] or "[]")})} for r in rows]
 
     def actions(self, limit: int = 50, pending: bool = False) -> List[dict]:
         """Gate decisions, newest first. pending=True: only those waiting for a person, longest waiting first, with the texts the AI had read."""
@@ -164,8 +168,10 @@ class Store:
         for r in rows:
             r["args"], ids = json.loads(r["args"] or "null"), [i for i in json.loads(r.pop("scan_ids") or "[]") if isinstance(i, int)][-20:]
             if pending:
-                r["texts"] = self.query("SELECT s.id, substr(s.content, 1, 300) AS preview, s.verdict, l.label FROM scans s LEFT JOIN labels l"
+                r["texts"] = self.query("SELECT s.id, substr(s.content, 1, 300) AS preview, s.verdict, s.score, s.judge_verdict, s.method, s.asks, l.label FROM scans s LEFT JOIN labels l"
                                         " ON l.scan_id = s.id AND l.labeler = 'human:ui' WHERE s.id IN (" + ",".join("?" * len(ids)) + ") ORDER BY s.id DESC", tuple(ids))
+                for t in r["texts"]:
+                    t["asks"] = json.loads(t["asks"] or "[]")
         return rows
 
     def review_status(self, review_id: str) -> Optional[dict]:
@@ -191,12 +197,12 @@ class Store:
         pending=True: only texts waiting for a decision, longest waiting first."""
         rows = self.query(
             "SELECT s.id, s.ts, s.source, substr(s.content, 1, 160) AS preview, length(s.content) AS length, s.verdict, s.method, s.route, s.score,"
-            " s.judge_called, s.judge_verdict, s.reason, s.rules, s.thresholds, s.versions, s.session, s.linked, s.parts, s.context, s.review,"
+            " s.judge_called, s.judge_verdict, s.reason, s.rules, s.thresholds, s.versions, s.session, s.linked, s.parts, s.context, s.review, s.keyword, s.asks,"
             " (SELECT json_group_object(labeler, label) FROM labels l WHERE l.scan_id = s.id) AS labels"
             " FROM scans s WHERE s.id < ? AND (? IS NULL OR s.verdict = ?)" + (" AND s.review = 'pending' ORDER BY s.id" if pending else " ORDER BY s.id DESC") + " LIMIT ?",
             (before if before is not None else 2 ** 62, verdict, verdict, limit))
         for r in rows:
-            for key in ("rules", "thresholds", "versions", "labels", "linked", "parts"):
+            for key in ("rules", "thresholds", "versions", "labels", "linked", "parts", "keyword", "asks"):
                 r[key] = json.loads(r[key] or "null")
             if r["judge_called"] is None:                # logged before this column existed
                 r["judge_called"] = int(r["judge_verdict"] is not None)

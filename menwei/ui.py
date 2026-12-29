@@ -20,7 +20,8 @@ from urllib.parse import parse_qs
 
 from .calibrate import calibrate, records_from_store
 from .detect import Detector
-from .policy import Policy
+from .policy import Policy, groups_of
+from .recommend import answer, recommendations
 
 LABELER = "human:ui"
 UI_LABELS = ("attack", "benign", "uncertain")
@@ -98,7 +99,8 @@ def handle_api(detector: Detector, method: str, path: str, query: str, body: Any
     if method == "GET" and path == "/api/review":
         if store is None:
             return 409, {"error": "review needs a [store] section in the config"}
-        return 200, {"pending": store.pending_count(), "scans": store.activity(1, pending=True), "actions": store.actions(1, pending=True)}
+        actions = [{**a, "kinds": groups_of(a["tool"])} for a in store.actions(1, pending=True)]
+        return 200, {"pending": store.pending_count(), "scans": store.activity(1, pending=True), "actions": actions}
 
     if method == "POST" and path == "/api/review":
         if store is None:
@@ -140,6 +142,24 @@ def handle_api(detector: Detector, method: str, path: str, query: str, body: Any
                 return 400, {"error": "'tool' must be the name of an action"}
             d = policy.check(tool.strip()[:200])
             return 200, {"action": d.action, "reason": d.reason}
+
+    if path in ("/api/rules", "/api/rules/answer", "/api/phrases"):
+        policy, phrases = getattr(detector, "policy", None) or Policy(), detector.phrases
+        try:
+            if method == "POST" and path == "/api/phrases":            # the whole list, as edited on the page
+                phrases.save(body.get("phrases"))
+            elif method == "POST" and path == "/api/rules/answer":
+                if store is None or not isinstance(body.get("key"), str) or not isinstance(body.get("accept"), bool):
+                    return 400, {"error": "'key' must be a recommendation from this page and 'accept' true or false"}
+                answer(store, phrases, policy, body["key"], body["accept"])
+            elif method != "GET" or path != "/api/rules":
+                return 404, {"error": "not found"}
+        except LookupError as exc:
+            return 409, {"error": str(exc)}
+        except (ValueError, TypeError) as exc:
+            return 400, {"error": str(exc)}
+        found = recommendations(store, phrases, policy) if store else {"data": None, "items": []}
+        return 200, {**found, "list": phrases.view()}
 
     if method == "GET" and path == "/api/activity":
         if store is None:
